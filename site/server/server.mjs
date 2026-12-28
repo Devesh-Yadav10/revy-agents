@@ -9,7 +9,7 @@ import { listarSkill, caminhoDaSkill, removerSkill, resumirSkills, salvarSkill, 
 import { estadoDosScripts, revogarScript } from '../../ops/skills/scripts.mjs';
 import { abortarTurnoNoGateway, criarAgente } from './agent.mjs';
 import { exemplosDaPessoa } from './examples.mjs';
-import { contextoDaTela } from './screen.mjs';
+import { contextoDaTela, notaDaTela } from './screen.mjs';
 import { criarTelegram } from './telegram.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -451,7 +451,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: PASTA_DO_ROOT, ui
     if (t.motor === 'claude-code') {
       return claudeCode.enviar({ texto, conversa: t.conversa, esforco: t.esforco ?? undefined, pessoa: t.dono, conta: t.conta ?? undefined, anexos: t.anexos?.length ? t.anexos : undefined, modelo: t.modelo ?? undefined,
         ...(typeof t.skill === 'string' && { skill: t.skill, chamada: t.chamada === true }), ...(t.projeto && { projeto: t.projeto }), ...(t.resumo && { resumo: t.resumo }), ...(motor && { agente: motor.agente }),
-        ouvirNoMeio: true, nota, meioAntes, aoMeio, aoProcesso,
+        ouvirNoMeio: true, nota: [nota, t.tela?.de === 'rotinas' && t.tela.rotina != null ? notaDaTela(raiz, t.tela, t.dono) : null].filter(Boolean).join('\n\n') || null, meioAntes, aoMeio, aoProcesso,
         ...comTarefas({ pessoa: t.dono, agente: motor?.agente, conversa: t.conversa, escolha: { modelo: t.modelo ?? null, conta: t.conta ?? null, esforco: t.esforco ?? null }, desde: t.comecou ?? t.desde, refeito: true, sobre: t.sobre ?? null }) });
     }
     if (motor?.soClaudeCode) throw erro(409, 'Este agente não roda nesse modelo. Escolha outro no seletor.');
@@ -1406,7 +1406,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: PASTA_DO_ROOT, ui
           if (caminho === '/api/push/avisos') { const quem = dono(); resposta.setHeader('Cache-Control','no-store'); return json(200,await push.avisosDesde(quem,new URL(pedido.url,'http://localhost').searchParams.get('desde'),{agora:agora()})); }
           // `modelos`: what the conversation selector offers (only with the provider key), and the default.
           // `donoNome`: the screen says "Ana's agent", not the profile id.
-          if (caminho === '/api/agente') { const cc = ehDono() && terminalLigado() ? await claudeCode.estado({rapido:true}) : null; return json(200,{tela:(q=>contextoDaTela(raiz,{de:q.get('de'),skill:q.get('skill'),pessoa:q.get('pessoa'),projeto:q.get('projeto')}))(new URL(pedido.url,'http://localhost').searchParams),agente:(e=>(a=>({...a,...(ehDono() && (a.aviso || a.avisoSoClaudeCode) && {avisoPasso:passoDoAviso(cc)})}))({...e,...(e.dono && {donoNome:nomeOuId(e.dono)}),...avisosDoTopo(cc)}))(estadoDoAgente()),exemplos:exemplosDaPessoa(raiz,{dono:Boolean(estadoDoAgente().dono),semente:Math.floor(Number(agora())/864e5)+(sessaoAtual.pessoa ?? '').length}),audio:audio.ligado(),guardarSkill:moduloLigado('guardarSkill',raiz),modelos:ehDono() ? opcoesDaConversa(env ?? process.env,PRECOS,{claudeCode:terminalLigado()}) : [],seletores:seletoresDoTopo(cc,ehDono()),claudeCode:cc && contasClaudeLigado() ? {...cc,contasLigadas:true} : cc,padrao:padraoDaConversa(env ?? process.env),preferencias:(eu=>eu?preferenciasDe(raiz,eu):{tecnico:false,escolhas:{}})(sessaoAtual.pessoa ?? estadoDoAgente().dono),...(vozLigada() && ehDono() && {voz:{...voz.estado(),...voz.limites()}}),csrf}); }
+          if (caminho === '/api/agente') { const cc = ehDono() && terminalLigado() ? await claudeCode.estado({rapido:true}) : null; return json(200,{tela:(q=>contextoDaTela(raiz,{de:q.get('de'),skill:q.get('skill'),pessoa:q.get('pessoa'),projeto:q.get('projeto'),rotina:q.get('rotina')},eu()))(new URL(pedido.url,'http://localhost').searchParams),agente:(e=>(a=>({...a,...(ehDono() && (a.aviso || a.avisoSoClaudeCode) && {avisoPasso:passoDoAviso(cc)})}))({...e,...(e.dono && {donoNome:nomeOuId(e.dono)}),...avisosDoTopo(cc)}))(estadoDoAgente()),exemplos:exemplosDaPessoa(raiz,{dono:Boolean(estadoDoAgente().dono),semente:Math.floor(Number(agora())/864e5)+(sessaoAtual.pessoa ?? '').length}),audio:audio.ligado(),guardarSkill:moduloLigado('guardarSkill',raiz),modelos:ehDono() ? opcoesDaConversa(env ?? process.env,PRECOS,{claudeCode:terminalLigado()}) : [],seletores:seletoresDoTopo(cc,ehDono()),claudeCode:cc && contasClaudeLigado() ? {...cc,contasLigadas:true} : cc,padrao:padraoDaConversa(env ?? process.env),preferencias:(eu=>eu?preferenciasDe(raiz,eu):{tecnico:false,escolhas:{}})(sessaoAtual.pessoa ?? estadoDoAgente().dono),...(vozLigada() && ehDono() && {voz:{...voz.estado(),...voz.limites()}}),csrf}); }
           // The week's harvest (ops/company/harvest.mjs), the same list that goes to the owner by Telegram.
           if (caminho === '/api/fila/colheita') {
             dono();
@@ -2042,18 +2042,21 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: PASTA_DO_ROOT, ui
           if (typeof dados.conversa === 'string' && retomada.ocupada(quem,dados.conversa)) throw busyChat(RETOMANDO);
           // Continue of the interrupted notice: the midway ones the agent did not read go in a note before the request; the bubble keeps only the request.
           const notaContinuar = dados.continuar === true && typeof dados.conversa === 'string' ? notaDoContinuar(turnosDoChat.lerContinuar(quem,dados.conversa.toLowerCase())) : null;
+          const routineScreen = dados.tela?.de === 'rotinas' && dados.tela.rotina != null ? { de: 'rotinas', rotina: dados.tela.rotina } : null;
+          const screenNote = routineScreen && notaDaTela(raiz, routineScreen, eu());
+          const messageNote = [notaContinuar, screenNote].filter(Boolean).join('\n\n') || null;
           // The task the owner tied the message to on screen (Developer chat): goes in a dashboard note, and the text stays as they wrote it.
           const sobre = (await tarefasDoChat?.ligada({pessoa:quem,agente:motor?.agente,numero:dados.tarefa})) ?? null;
           // The busy marker covers the whole route (send, write and push): the deploy does not restart the dashboard midway.
           const soltarConversa = ocuparConversa(quem,dados.conversa,motor?.agente);
           const desfazerApresentacao = await comecarApresentacao(dados,motor,quem).catch(e => { soltarConversa(); throw e; });
           // The running turn stays on disk until the exchange goes to the database, with the midway messages (resume-chat.mjs).
-          const turno = desfazerApresentacao || typeof dados.conversa !== 'string' ? null : turnosDoChat.abrir({ motor:'claude-code', dono:quem, conversa:dados.conversa.toLowerCase(), agente:motor?.agente ?? null, ...(sobre && {sobre}), texto:typeof dados.texto === 'string' ? dados.texto : '', ...(typeof dados.skill === 'string' && {skill:dados.skill,chamada:dados.chamada === true}), ...(Array.isArray(dados.anexos) && dados.anexos.length && {anexos:dados.anexos.filter(a => typeof a === 'string')}), ...(typeof dados.projeto === 'string' && {projeto:dados.projeto}), ...(typeof dados.resumo === 'string' && {resumo:dados.resumo}), modelo:modeloCC, esforco:typeof dados.esforco === 'string' ? dados.esforco : null, ...(conta && {conta}), ...(notaContinuar && {nota:notaContinuar}), podePropor:true, desde:agora(), comecou:agora() });
+          const turno = desfazerApresentacao || typeof dados.conversa !== 'string' ? null : turnosDoChat.abrir({ motor:'claude-code', dono:quem, conversa:dados.conversa.toLowerCase(), agente:motor?.agente ?? null, ...(sobre && {sobre}), texto:typeof dados.texto === 'string' ? dados.texto : '', ...(typeof dados.skill === 'string' && {skill:dados.skill,chamada:dados.chamada === true}), ...(Array.isArray(dados.anexos) && dados.anexos.length && {anexos:dados.anexos.filter(a => typeof a === 'string')}), ...(typeof dados.projeto === 'string' && {projeto:dados.projeto}), ...(typeof dados.resumo === 'string' && {resumo:dados.resumo}), modelo:modeloCC, esforco:typeof dados.esforco === 'string' ? dados.esforco : null, ...(conta && {conta}), ...(routineScreen && {tela:routineScreen}), ...(notaContinuar && {nota:notaContinuar}), podePropor:true, desde:agora(), comecou:agora() });
           const r = await durante(async () => {
             const anexos = Array.isArray(dados.anexos) && dados.anexos.length ? dados.anexos : undefined;
             // Skill, project and summary: the same notes as the gateway chat (conversation-context.mjs).
             const contexto = {...(dados.skill !== undefined && dados.skill !== null && {skill:dados.skill,chamada:dados.chamada === true}),...(dados.projeto !== undefined && dados.projeto !== null && {projeto:dados.projeto}),...(dados.resumo !== undefined && dados.resumo !== null && {resumo:dados.resumo})};
-            const r = await claudeCode.enviar({texto:paraOAgente(dados.texto),conversa:dados.conversa,esforco:dados.esforco,pessoa:quem,conta,anexos,modelo:modeloCC,...contexto,...(motor && {agente:motor.agente}),ouvirNoMeio:!desfazerApresentacao,...(desfazerApresentacao && {canal:'sistema'}),...(notaContinuar && {nota:notaContinuar}),...(turno && {aoMeio:(meio) => turno.atualizar({meio}),aoProcesso:(processo) => turno.atualizar({processo})}),
+            const r = await claudeCode.enviar({texto:paraOAgente(dados.texto),conversa:dados.conversa,esforco:dados.esforco,pessoa:quem,conta,anexos,modelo:modeloCC,...contexto,...(motor && {agente:motor.agente}),ouvirNoMeio:!desfazerApresentacao,...(desfazerApresentacao && {canal:'sistema'}),...(messageNote && {nota:messageNote}),...(turno && {aoMeio:(meio) => turno.atualizar({meio}),aoProcesso:(processo) => turno.atualizar({processo})}),
               // The introduction is not an owner speech: without the task tools.
               ...(!desfazerApresentacao && comTarefas({pessoa:quem,agente:motor?.agente,conversa:dados.conversa,escolha:{modelo:modeloCC,conta:comConta ? conta : null,esforco:dados.esforco ?? null},desde:pedidoEm,sobre}))});
             // A finished turn (answered or stopped): the old Continue store leaves, used or not (its notice is no longer the last speech).

@@ -11,7 +11,7 @@ import { definirSenha } from '../../ops/people/password.mjs';
 import { lerErros } from '../../ops/common/errors.mjs';
 import { criarServidor } from './server.mjs';
 import { CONECTE_UM_MODELO, CONECTE_PELO_APP, FALTA_CHAVE_PELO_APP } from '../../ops/agent/model.mjs';
-import { arquivoPessoas, relativo } from '../../ops/common/paths.mjs';
+import { arquivoCrons, arquivoPessoas, relativo } from '../../ops/common/paths.mjs';
 import { FIM_DO_TURNO, FORMATO_DA_FALA } from '../../ops/agent/speech-format.mjs';
 import { MARCA_DO_PAINEL, MARCA_DO_DONO } from '../public/dashboard-format.mjs';
 
@@ -726,4 +726,26 @@ test('conversation skills: owner sees resolved with podeAprovar false; database 
  assert.equal(s.estado, 'recusada'); assert.equal(s.podeAprovar, false);
  usarFila(c.raiz, { daConversa: async () => { throw Object.assign(new Error('banco fora'), { status: 503 }); } });
  assert.equal((await bia(`/api/fila/skills?conversa=${c.sessao}`)).status, 503);
+});
+
+
+test('routine screen context is checked on both read and send', async t => {
+ const raiz = await fixture(t);
+ await writeFile(join(raiz, 'config', 'cliente.json'), JSON.stringify({ nome: 'Teste', modulos: { rotinas: true } }));
+ await writeFile(arquivoCrons(raiz), JSON.stringify([
+   { id: 'own-routine', pessoa: 'ana', nome: 'Own routine' },
+   { id: 'foreign-routine', pessoa: 'bia', nome: 'Private routine' },
+ ]));
+ const { get, post, chamadas } = await subir(t, raiz);
+ for (const id of ['own-routine', 'missing', 'foreign-routine']) {
+   const response = await get('/api/agente?de=rotinas&rotina=' + id);
+   assert.equal(response.status, 200);
+   const { tela } = await response.json();
+   if (id === 'own-routine') assert.equal(tela.selo, 'Own routine');
+   else assert.equal(tela, null);
+   const sent = await post('/api/agente/mensagem', { texto: 'Change it', conversa: CONVERSA, tela: { de: 'rotinas', rotina: id } });
+   assert.equal(sent.status, 200);
+ }
+ assert.match(chamadas[0][1], /own-routine/);
+ for (const call of chamadas.slice(1)) assert.equal(call[1], `${NOTA}\nChange it`);
 });

@@ -668,9 +668,9 @@ export function criarAgente({ raiz, perguntar, env = process.env, segredos = seg
     let pedido = texto;
     if (skill !== undefined && skill !== null) pedido = `${notaDaSkill(raiz, skill, { chamada, agente: agente || 'revy' })}\n\n${texto}`;
     if (tela !== undefined && tela !== null) {
-      const nota = notaDaTela(raiz, tela);
+      const nota = notaDaTela(raiz, tela, atual.dono);
       if (nota) pedido = `${nota}\n\n${pedido}`;
-      else if (tela.de !== 'projeto') throw erro(400, 'Tela inválida.');
+      else if (tela.de !== 'projeto' && !(tela.de === 'rotinas' && tela.rotina != null)) throw erro(400, 'Tela inválida.');
     }
     if (criar !== undefined && criar !== null) pedido = `${recadoDeCriacao(raiz, criar, projeto)}\n\n${texto}`;
     if (resumo) pedido = `${notaDoResumo(resumo)}\n\n${pedido}`;

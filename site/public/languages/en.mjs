@@ -1017,6 +1017,8 @@ export default {
   "O WhatsApp pessoal não está ligado neste painel.": "Personal WhatsApp isn't turned on for this dashboard.",
   " · {0}% usado": " · {0}% used",
   "Mudar": "Change",
+  "Mudar o que esta rotina faz": "Change what this routine does",
+  "Mudar o horário desta rotina": "Change its time",
   "Desenvolvedor e chat com o Claude": "Developer and chat with Claude",
   "Revy, Telegram e rotinas": "Revy, Telegram and routines",
   "a porta para os seus apps": "the gateway to your apps",

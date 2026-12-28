@@ -2409,7 +2409,7 @@ function pintarTela() {
   const b = $('selo-tela'); b.hidden = !telaAtual;
   if (telaAtual) b.replaceChildren(elemento('span', telaAtual.selo, 'cv-projeto-nome'), elemento('span', '×'));
   if (telaAtual) b.setAttribute('aria-label', tx`Contexto: ${telaAtual.selo}. Tirar`);
-  pintarExemplos(telaAtual ? telaAtual.chips.map(texto => ({ texto })) : exemplosGerais);
+  pintarExemplos(telaAtual ? telaAtual.chips.map(texto => ({ texto: telaAtual.rotina ? tx(texto) : texto })) : exemplosGerais);
 }
 function pintarExemplos(exemplos) {
   // Agent conversation: the suggestions are Revy's (Revy folder, create skill or routine), so they stay out.
@@ -2564,8 +2564,11 @@ async function abrir() {
       // Came from a screen: new conversation with its context and that screen's example requests.
       nova(); const t = dados.tela; history.replaceState(null, '', enderecoLimpo());
       if (t.de === 'projeto') { projetoAtual = t.projeto; pintarProjeto(); exemplosGerais = t.chips.map(texto => ({ texto })); pintarExemplos(exemplosGerais); }
-      else { telaAtual = { de: t.de, skill: t.skill, pessoa: t.pessoa, selo: t.selo, chips: t.chips }; pintarTela(); }
+      else { telaAtual = { de: t.de, skill: t.skill, pessoa: t.pessoa, rotina: t.rotina, selo: t.selo, chips: t.chips }; pintarTela(); }
       inicio(); renderHist();
+    } else if (deTela === 'rotinas' && new URLSearchParams(location.search).has('rotina')) {
+      // An invalid or foreign routine starts a fresh chat with no screen context.
+      nova(); history.replaceState(null, '', enderecoLimpo()); inicio(); renderHist();
     } else if (slug && projetos[slug]) {
       // New conversation already on the project; the URL goes back to normal so reloading does not open another.
       nova(); projetoAtual = slug; history.replaceState(null, '', enderecoLimpo()); inicio(); renderHist(); pintarProjeto();
@@ -4157,7 +4160,8 @@ async function enviar(evento, daFila) {
   if (!daFila || doCartao) somDeEnvio();
   try {
     const doContinuar = daFila?.continuar === true ? { continuar: true } : {};
-    const envio = () => pedir(rotaDaMensagem(modeloAtual), { ...doContinuar, ...(ehClaudeCode(modeloAtual) ? corpoDoClaudeCode({ texto, conversa: id, esforco: esforcoAtual, conta: contaDoEnvio, anexos: anexos.map(a => a.nome), modelo: modeloAtual, agente: agenteId, skill, projeto: projetoAtual && projetos[projetoAtual] ? projetoAtual : undefined, resumo, tarefa }) : { texto, conversa: id, ...daConversa(), ...(anexos.length && { anexos: anexos.map(a => a.nome) }), ...(criar && { criar }), ...(projetoAtual && projetos[projetoAtual] && { projeto: projetoAtual }), ...(skill && { skill, chamada: true }), ...(telaAtual && { tela: { de: telaAtual.de, ...(telaAtual.skill && { skill: telaAtual.skill }), ...(telaAtual.pessoa && { pessoa: telaAtual.pessoa }) } }), ...(resumo && { resumo }), navegador, ...(modeloAtual && { modelo: modeloAtual, esforco: esforcoAtual }) }) }, abortar.signal);
+    const screenContext = telaAtual && { de: telaAtual.de, ...(telaAtual.skill && { skill: telaAtual.skill }), ...(telaAtual.pessoa && { pessoa: telaAtual.pessoa }), ...(telaAtual.rotina && { rotina: telaAtual.rotina }) };
+    const envio = () => pedir(rotaDaMensagem(modeloAtual), { ...doContinuar, ...(screenContext && (!ehClaudeCode(modeloAtual) || screenContext.rotina) && { tela: screenContext }), ...(ehClaudeCode(modeloAtual) ? corpoDoClaudeCode({ texto, conversa: id, esforco: esforcoAtual, conta: contaDoEnvio, anexos: anexos.map(a => a.nome), modelo: modeloAtual, agente: agenteId, skill, projeto: projetoAtual && projetos[projetoAtual] ? projetoAtual : undefined, resumo, tarefa }) : { texto, conversa: id, ...daConversa(), ...(anexos.length && { anexos: anexos.map(a => a.nome) }), ...(criar && { criar }), ...(projetoAtual && projetos[projetoAtual] && { projeto: projetoAtual }), ...(skill && { skill, chamada: true }), ...(resumo && { resumo }), navegador, ...(modeloAtual && { modelo: modeloAtual, esforco: esforcoAtual }) }) }, abortar.signal);
     let r;
     for (let tries = 0; ; tries++) {
       try { r = await envio(); break; } catch (e) {
