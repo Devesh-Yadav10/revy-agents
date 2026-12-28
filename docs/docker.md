@@ -265,7 +265,7 @@ reinicia; com o Revy Agents parado, ele não mexe em nada. Qualquer versão nova
 No Windows, use o PowerShell na pasta do motor:
 
 ```powershell
-.\ops\docker\update.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ops\docker\update.ps1
 ```
 
 O script traz o código, monta ou baixa a imagem, faz um backup quando ela muda, inicia o Revy Agents e espera ele responder antes

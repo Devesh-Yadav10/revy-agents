@@ -265,7 +265,7 @@ restarts; if Revy is stopped, it leaves it alone. Any new version restarts it, e
 On Windows, use PowerShell in the engine folder:
 
 ```powershell
-.\ops\docker\update.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ops\docker\update.ps1
 ```
 
 The script pulls the code, builds or downloads the image, makes a backup when the image changes, starts Revy Agents and waits for it
