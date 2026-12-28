@@ -77,7 +77,9 @@ test('Revy: request carries dashboard format before message; 4000 owner characte
  assert.equal((await post('/api/agente/mensagem', { texto: 'Olá', conversa: CONVERSA })).status, 200);
  assert.equal(brutas[0], `${NOTA}\n${FORMATO}Olá`);
  assert.equal((await post('/api/agente/mensagem', { texto: 'a'.repeat(4000), conversa: CONVERSA })).status, 200);
- assert.equal((await post('/api/agente/mensagem', { texto: 'a'.repeat(4001), conversa: CONVERSA })).status, 400);
+ const oversized = await post('/api/agente/mensagem', { texto: 'a'.repeat(4001), conversa: CONVERSA });
+ assert.equal(oversized.status, 400);
+ assert.match((await oversized.json()).erro, /4000/);
  assert.equal(brutas.length, 2);
 });
 

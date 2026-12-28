@@ -40,6 +40,7 @@ export default {
   "Nome de rotina inválido.": "Invalid routine name.",
   "Horário inválido.": "Invalid time.",
   "Anexos inválidos.": "Invalid attachments.",
+  "A mensagem ultrapassa 4000 caracteres. Reduza o texto antes de enviar.": "The message exceeds 4000 characters. Shorten the text before sending.",
   "Texto inválido.": "Invalid text.",
   "Conversa inválida.": "Invalid chat.",
   "Navegador inválido.": "Invalid browser.",

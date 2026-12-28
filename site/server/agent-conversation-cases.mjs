@@ -6027,3 +6027,32 @@ test('code block: shows its language and copies only the code, by mouse and by k
     assert.deepEqual(r.erros, []);
   }
 });
+
+
+test('composer: paste limit warns only on truncation and displays count', sem, async (t) => {
+  const r = await abrir(t, '/conversa?agente=financas');
+  const campo = r.p.locator('#pedido');
+  const contador = r.p.locator('#pedido-contador');
+  await r.ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const paste = async (texto) => {
+    await campo.focus();
+    await r.p.evaluate((text) => navigator.clipboard.writeText(text), texto);
+    await campo.press('Control+v');
+  };
+  await paste('a'.repeat(100));
+  await r.p.waitForFunction(() => document.querySelector('#pedido').value.length === 100);
+  assert.equal(await contador.isHidden(), true);
+  assert.equal(await r.p.locator('.toast', { hasText: 'texto colado' }).count(), 0);
+  await campo.fill('');
+  await paste('b'.repeat(5000));
+  await r.p.locator('.toast', { hasText: 'texto colado foi cortado' }).waitFor();
+  assert.equal((await campo.inputValue()).length, 4000);
+  assert.equal(await contador.innerText(), '4000 / 4000 caracteres');
+  assert.equal(await contador.getAttribute('aria-live'), null);
+  // Programmatic insertion (e.g. dictation) may exceed maxlength; preserve text but disable sending.
+  await campo.evaluate((element) => { element.value = 'x'.repeat(4001); element.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.equal(await r.p.locator('#enviar').isDisabled(), true);
+  assert.equal((await campo.inputValue()).length, 4001);
+  await campo.fill('short');
+  assert.equal(await r.p.locator('#enviar').isDisabled(), false);
+});

@@ -183,7 +183,11 @@ const limparFechando = () => { if ($('mensagem-status').textContent === NOTA_FEC
 function avisar(texto) { $('mensagem-status').textContent = texto; $('mensagem-status').hidden = !texto; }
 function expirou(texto) { location.href = '/entrar'; avisar(texto); }
 function ajustar() {
-  const campo = $('pedido');
+  const campo = $('pedido'), contador = $('pedido-contador');
+  const n = campo.value.length, limite = campo.maxLength;
+  contador.hidden = n < limite - 500;
+  contador.textContent = contador.hidden ? '' : tx`${n} / ${limite} caracteres`;
+  contador.classList.toggle('excedido', n > limite);
   // Empty, the field has the height of one line: measured with the placeholder, it would grow by the example text.
   if (!campo.value) { campo.style.height = ''; return; }
   campo.style.height = 'auto';
@@ -245,6 +249,7 @@ function controles() {
   const rotulo = gravador ? tx('Parar gravação') : transcrevendo ? tx('Transcrevendo áudio…') : tx('Gravar áudio');
   $('gravar').setAttribute('aria-label', rotulo); $('gravar').title = rotulo;
   if (!gravador) $('gravar').querySelector('.cv-mic-t').textContent = transcrevendo ? '…' : '';
+  if ($('pedido').value.length > $('pedido').maxLength) $('enviar').disabled = true;
   ajustar();
 }
 // `/name` chip in the composer: the skill going with the next message.
@@ -4512,7 +4517,9 @@ async function transcreverGravacao(pedacos, tipo) {
     const r = await pedir('/api/agente/audio', { audio: await emBase64(new Blob(pedacos, { type: tipo })), tipo });
     // The text goes to the field, not the agent: the person checks and sends.
     const campo = $('pedido');
-    campo.value = (campo.value.trim() ? campo.value.trimEnd() + ' ' : '') + r.texto; ajustar();
+    campo.value = (campo.value.trim() ? campo.value.trimEnd() + ' ' : '') + r.texto;
+    if (campo.value.length > campo.maxLength) mostrarAviso(tx('A mensagem ultrapassa 4000 caracteres. Reduza o texto antes de enviar.'), { ms: 6000 });
+    ajustar();
   } catch (e) { erroDoChat(e.message); }
   finally { transcrevendo = false; controles(); $('pedido').focus(); }
 }
@@ -5137,7 +5144,15 @@ $('anexar').addEventListener('click', () => $('arquivo').click());
 $('arquivo').addEventListener('change', () => { adicionarArquivos([...$('arquivo').files]); $('arquivo').value = ''; });
 $('pedido').addEventListener('paste', e => {
   const arquivos = [...(e.clipboardData?.files ?? [])];
-  if (!arquivos.length || e.clipboardData.getData('text/plain')) return;
+  const texto = e.clipboardData?.getData('text/plain') ?? '';
+  if (texto) {
+    const campo = $('pedido');
+    const disponivel = Math.max(0, campo.maxLength - campo.value.length + (campo.selectionEnd - campo.selectionStart));
+    // The browser normalizes line endings and applies maxlength to the actual insertion.
+    if (texto.replace(/\r\n?/g, '\n').length > disponivel) mostrarAviso(tx('O texto colado foi cortado no limite de 4000 caracteres.'), { ms: 6000 });
+    return;
+  }
+  if (!arquivos.length) return;
   e.preventDefault(); if (!$('anexar').disabled) adicionarArquivos(arquivos);
 });
 {

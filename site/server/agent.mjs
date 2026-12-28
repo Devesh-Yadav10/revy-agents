@@ -659,7 +659,8 @@ export function criarAgente({ raiz, perguntar, env = process.env, segredos = seg
       if (!Array.isArray(anexos) || anexos.length > MAX_ANEXOS || anexos.some(n => typeof n !== 'string' || !NOME_GERADO.test(n) || !localizarArquivo(raiz, atual.dono, n))) throw erro(400, 'Anexos inválidos.');
       nomes = [...new Set(anexos)];
     }
-    if (typeof texto !== 'string' || (!texto.trim() && !nomes.length) || semFormatoDoPainel(texto).length > LIMITE_TEXTO) throw erro(400, 'Texto inválido.'); // the limit is for what the owner wrote, not the dashboard instruction
+    if (typeof texto !== 'string' || (!texto.trim() && !nomes.length)) throw erro(400, 'Texto inválido.');
+    if (semFormatoDoPainel(texto).length > LIMITE_TEXTO) throw erro(400, 'A mensagem ultrapassa 4000 caracteres. Reduza o texto antes de enviar.'); // the limit is for what the owner wrote, not the dashboard instruction
     if (texto.trim()) try { validarTexto(texto); } catch (e) { throw erro(400, e.message); }
     if (typeof conversa !== 'string' || !UUID.test(conversa)) throw erro(400, 'Conversa inválida.');
     if (navegador !== undefined && navegador !== null && !Object.hasOwn(NOTA_NAVEGADOR, navegador)) throw erro(400, 'Navegador inválido.');
@@ -908,7 +909,8 @@ export function criarAgente({ raiz, perguntar, env = process.env, segredos = seg
       if (!Array.isArray(anexos) || anexos.length > MAX_ANEXOS || anexos.some(n => typeof n !== 'string' || !NOME_GERADO.test(n) || !localizarArquivo(raiz, atual.dono, n))) throw erro(400, 'Anexos inválidos.');
       nomes = [...new Set(anexos)];
     }
-    if (typeof texto !== 'string' || (!texto.trim() && !nomes.length) || semFormatoDoPainel(texto).length > LIMITE_TEXTO) throw erro(400, 'Texto inválido.');
+    if (typeof texto !== 'string' || (!texto.trim() && !nomes.length)) throw erro(400, 'Texto inválido.');
+    if (semFormatoDoPainel(texto).length > LIMITE_TEXTO) throw erro(400, 'A mensagem ultrapassa 4000 caracteres. Reduza o texto antes de enviar.');
     if (texto.trim()) try { validarTexto(texto); } catch (e) { throw erro(400, e.message); }
     const t = ocupados.get(chave(atual.dono, conversa));
     if (!t?.ouvindo || t.parar?.signal.aborted) return { entregue: false };
