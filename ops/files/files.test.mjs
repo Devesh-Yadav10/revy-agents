@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
@@ -15,6 +15,25 @@ import { idiomaDeTeste } from "../tests/language-fixture.mjs";
 const DESIGN = join(raizDoMotor(), "ops", "files", "fixtures", "design");
 const MOTOR = raizDoMotor();
 const CHROME = encontrarChrome();
+
+test("find Chrome: installed browser first, then completed Playwright download, or none", (t) => {
+  const pasta = mkdtempSync(join(tmpdir(), "pdf-chrome-"));
+  t.after(() => rmSync(pasta, { recursive: true, force: true }));
+  const instalado = join(pasta, "chrome"), explicito = join(pasta, "override");
+  const baixado = join(pasta, "chromium-1234", "chrome-linux", "chrome");
+  mkdirSync(join(pasta, "chromium-1234", "chrome-linux"), { recursive: true });
+  writeFileSync(baixado, "");
+  const opcoes = { env: {}, instalados: [instalado], baixado: () => baixado };
+  assert.equal(encontrarChrome(opcoes), null, "incomplete download is not used");
+  writeFileSync(join(pasta, "chromium-1234", "INSTALLATION_COMPLETE"), "");
+  assert.equal(encontrarChrome(opcoes), baixado);
+  writeFileSync(instalado, "");
+  assert.equal(encontrarChrome(opcoes), instalado);
+  writeFileSync(explicito, "");
+  assert.equal(encontrarChrome({ ...opcoes, env: { CHROME_PATH: explicito } }), explicito);
+  assert.equal(encontrarChrome({ ...opcoes, env: { CHROME_PATH: join(pasta, "missing") } }), instalado);
+  assert.equal(encontrarChrome({ env: {}, instalados: [], baixado: () => join(pasta, "missing") }), null);
+});
 
 function raiz() {
   const r = mkdtempSync(join(tmpdir(), "arquivos-"));

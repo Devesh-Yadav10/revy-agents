@@ -14,6 +14,8 @@ import { AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, Hei
 import ExcelJS from "exceljs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import PptxGenJS from "pptxgenjs";
+import { chromium } from "playwright-core";
+import { chromiumInstalado } from "../connections/local-browser.mjs";
 import { ehObjeto } from "../common/util.mjs";
 import { diaLocal } from "../common/timezone.mjs";
 
@@ -584,9 +586,14 @@ const CAMINHOS_CHROME = {
   linux: ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
 };
 
-export function encontrarChrome() {
-  const candidatos = [process.env.CHROME_PATH, ...(CAMINHOS_CHROME[process.platform] ?? [])].filter(Boolean);
-  return candidatos.find((p) => existsSync(p)) ?? null;
+export function encontrarChrome({ env = process.env, instalados = CAMINHOS_CHROME[process.platform] ?? [], baixado = () => chromium.executablePath() } = {}) {
+  const candidatos = [env.CHROME_PATH, ...instalados].filter(Boolean);
+  const instalado = candidatos.find((p) => existsSync(p));
+  if (instalado) return instalado;
+  // The desktop app puts PLAYWRIGHT_BROWSERS_PATH in the engine environment.
+  // Reuse its completed installation only; PDF generation must not download or open a browser window.
+  const caminho = baixado();
+  return caminho && chromiumInstalado(caminho) ? caminho : null;
 }
 
 function matarArvore(filho) {
@@ -617,7 +624,7 @@ function rodarChrome(chrome, args) {
 
 async function pdf(html) {
   const chrome = encontrarChrome();
-  if (!chrome) throw new Error("PDF indisponível: Chrome não encontrado (CHROME_PATH)");
+  if (!chrome) throw new Error("PDF indisponível: Chrome não encontrado (CHROME_PATH). Instale o Chrome ou baixe o navegador nos ajustes do Desenvolvedor.");
   const tmp = mkdtempSync(join(tmpdir(), "arquivo-pdf-"));
   try {
     const entrada = join(tmp, "entrada.html"), saida = join(tmp, "saida.pdf");
