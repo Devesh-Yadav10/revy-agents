@@ -248,3 +248,16 @@ test('app Updates shows its version, and checking says what it found', sem, asyn
   await p.getByRole('button', { name: 'Procurar atualização' }).click();
   await p.getByText('já está na versão mais nova (0.4.1)').waitFor();
 });
+
+for (const idioma of ['pt', 'en']) {
+  test(`browser Updates describes only the local version check (${idioma})`, sem, async (t) => {
+    const p = await subir(t, { hash: '#atualizacoes', idioma });
+    const text = await p.locator('.aj-folha').innerText();
+    assert.match(text, idioma === 'pt' ? /ainda não verifica novas versões publicadas/ : /does not yet check for new published versions/);
+    assert.doesNotMatch(text, /Revy Agents avisa|Revy Agents tells you/);
+    const localCheck = p.waitForResponse('**/api/versao-painel');
+    await p.getByRole('button', { name: idioma === 'pt' ? 'Conferir versão do painel' : 'Check dashboard version' }).click();
+    assert.equal((await localCheck).status(), 200);
+    await p.getByText(idioma === 'pt' ? 'O painel aberto corresponde ao servidor. Não foi verificado se há uma versão publicada mais nova.' : 'The open dashboard matches the server. No newer published version was checked.').waitFor();
+  });
+}
