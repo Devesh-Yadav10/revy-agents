@@ -115,6 +115,12 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
           // Page leaving: a normal fetch may be cut; keepalive finishes the send (nobody reads the response).
           if (motivo === 'saida') { fetch('/api/perfil/memoria/esquecer', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-painel-csrf': csrf() }, body: JSON.stringify({ id: item.id, antes: item.texto }) }).catch(() => {}); return; }
           await pedir('/api/perfil/memoria/esquecer', { id: item.id, antes: item.texto });
+          // A concurrent conflict may have replaced the list while this Forget was pending.
+          if (!todos().includes(item)) {
+            try { await carregar(); }
+            catch { avisar(tx('Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.')); }
+            return;
+          }
           const [pref, n] = [item.id.slice(0, item.id.lastIndexOf(':')), Number(item.id.slice(item.id.lastIndexOf(':') + 1))];
           for (const o of todos()) { const k = o.id.lastIndexOf(':'); if (o !== item && o.id.slice(0, k) === pref && Number(o.id.slice(k + 1)) > n) o.id = `${pref}:${Number(o.id.slice(k + 1)) - 1}`; }
           for (const lista of listas()) { const i = lista.indexOf(item); if (i >= 0) lista.splice(i, 1); }
