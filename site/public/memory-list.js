@@ -29,7 +29,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
   };
   // `guardado`: on opening, the list comes from what the browser kept (quick-fetch.mjs) and the network's, if changed, redraws;
   // except mid-edit or mid-Forget that can still be undone. After that, always from the network.
-  async function carregar({ guardado = false, preservarEdicao = false } = {}) {
+  async function carregar({ guardado = false, preservarEdicao = false, submitted = null } = {}) {
     const url = '/api/perfil/memoria';
     dados = await receber(await (guardado ? pegarRapido(url, async (r) => {
       try {
@@ -39,7 +39,9 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
       } catch { /* error after the stored copy: the list stays on screen */ }
     }) : fetch(url, { cache: 'no-store' })));
     // The request can take time: capture what is being typed immediately before the redraw.
-    const drafts = preservarEdicao ? [...caderno.querySelectorAll('.mem-edita')].map(input => input.value) : [];
+    const editors = new Set(preservarEdicao ? caderno.querySelectorAll('.mem-edita') : []);
+    if (submitted) editors.add(submitted);
+    const drafts = [...editors].map(input => input.value);
     desenhar();
     drafts.forEach(recuperarTexto);
   }
@@ -54,10 +56,9 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
     recovery.append(label, dismiss); estante.before(recovery); input.focus(); input.select();
   }
   // Another place changed the file: the list is reread and the person is warned.
-  const recarregar = async (e, draft = null) => {
-    try { await carregar(); }
+  const recarregar = async (e, submitted = null) => {
+    try { await carregar({ preservarEdicao: true, submitted }); }
     catch { avisar(tx('Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.')); return; }
-    if (draft !== null) recuperarTexto(draft);
     avisar(e.message);
   };
 
@@ -92,7 +93,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
       if (!texto || texto === item.texto) return sair();
       salvar.disabled = true;
       try { await pedir('/api/perfil/memoria/editar', { id: item.id, antes: item.texto, texto }); item.texto = texto; sair(); avisar(tx('Corrigido.')); }
-      catch (e) { salvar.disabled = false; if (e.status === 409) return recarregar(e, entrada.value); erro.textContent = e.message; entrada.setAttribute('aria-invalid', 'true'); entrada.focus(); }
+      catch (e) { salvar.disabled = false; if (e.status === 409) return recarregar(e, entrada); erro.textContent = e.message; entrada.setAttribute('aria-invalid', 'true'); entrada.focus(); }
     };
     entrada.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gravar(); } if (e.key === 'Escape') { e.preventDefault(); sair(); } });
     entrada.addEventListener('input', () => { erro.textContent = ''; entrada.removeAttribute('aria-invalid'); });
@@ -129,7 +130,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
           for (const o of todos()) { const k = o.id.lastIndexOf(':'); if (o !== item && o.id.slice(0, k) === pref && Number(o.id.slice(k + 1)) > n) o.id = `${pref}:${Number(o.id.slice(k + 1)) - 1}`; }
           for (const lista of listas()) { const i = lista.indexOf(item); if (i >= 0) lista.splice(i, 1); }
           if (motivo !== 'saida') { li.remove(); recontar(); if (!caderno.querySelector('.editando')) desenharCaderno(); }
-        } catch (e) { volta(); if (motivo !== 'saida') { if (e.status === 409) await recarregar(e, caderno.querySelector('.mem-edita')?.value ?? null); else avisar(tx('Não consegui esquecer agora. Tente de novo.')); } }
+        } catch (e) { volta(); if (motivo !== 'saida') { if (e.status === 409) await recarregar(e); else avisar(tx('Não consegui esquecer agora. Tente de novo.')); } }
       },
       voltarFoco: proximo,
     });

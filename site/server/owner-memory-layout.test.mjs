@@ -232,3 +232,45 @@ test('closing page with Undo on screen still forgets (keepalive)', sem, async (t
   for (let i = 0; i < 50 && /Escrita no brain/.test(memoria()); i++) await new Promise((r) => setTimeout(r, 100));
   assert.doesNotMatch(memoria(), /Escrita no brain/);
 });
+
+
+for (const action of ['forget', 'edit']) {
+  test(`a delayed ${action} conflict refresh preserves every current draft once`, sem, async (t) => {
+    const { p, raiz } = await abrir(t);
+    const mem = p.locator('#mem');
+    const changed = mem.locator('.mem-item', { hasText: 'Trato' });
+    await changed.waitFor();
+    await writeFile(join(raiz, 'USER.md'), '# U\n\n- Nome: Outro nome\n');
+    const { promise: started, resolve: signal } = Promise.withResolvers();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    await p.route('**/api/perfil/memoria', async route => {
+      signal();
+      await gate;
+      await route.continue();
+    });
+    try {
+      if (action === 'edit') {
+        await changed.getByRole('button', { name: /^Editar:/ }).click();
+        await mem.locator('#caderno .mem-edita').fill('First submitted draft');
+        await mem.locator('#caderno .mem-edita').press('Enter');
+      } else {
+        await changed.getByRole('button', { name: /^Esquecer/ }).click();
+      }
+      await started;
+      if (action === 'edit') await mem.locator('#caderno .mem-edita').fill('Typed during refresh');
+      else {
+        const editor = mem.locator('.mem-item', { hasText: 'Nome' });
+        await editor.getByRole('button', { name: /^Editar:/ }).click();
+        await mem.locator('#caderno .mem-edita').fill('Typed during refresh');
+      }
+      const another = mem.locator('.mem-item', { hasText: 'Escrita no brain' });
+      await another.getByRole('button', { name: /^Editar:/ }).click();
+      await mem.locator('#caderno .mem-edita').last().fill('Second draft');
+      release();
+      await mem.locator('.mem-item', { hasText: 'Outro nome' }).waitFor();
+      await mem.locator('.mem-recovery input').last().waitFor();
+      assert.deepEqual((await mem.locator('.mem-recovery input').evaluateAll(inputs => inputs.map(input => input.value))).sort(), ['Second draft', 'Typed during refresh']);
+      assert.equal(await readFile(join(raiz, 'USER.md'), 'utf8'), '# U\n\n- Nome: Outro nome\n');
+    } finally { release(); }
+  });
+}
