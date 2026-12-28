@@ -186,6 +186,33 @@ for (const idioma of ['pt', 'en']) {
   });
 }
 
+test('a pending Forget refreshes the list after another Forget conflicts', sem, async (t) => {
+  const { p, raiz } = await abrir(t);
+  const mem = p.locator('#mem');
+  await writeFile(join(raiz, 'USER.md'), '# U\n\n- Nome: Outro nome\n');
+  let releaseFirst, releaseSecond;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const secondGate = new Promise(resolve => { releaseSecond = resolve; });
+  try {
+    await p.route('**/memoria/esquecer', async route => {
+      const { antes } = route.request().postDataJSON();
+      await (antes.startsWith('Trato:') ? firstGate : secondGate);
+      await route.continue();
+    });
+    await mem.locator('.mem-item', { hasText: 'Trato' }).getByRole('button', { name: /^Esquecer/ }).click();
+    const second = mem.locator('.mem-item', { hasText: 'Escrita no brain' });
+    await second.getByRole('button', { name: /^Esquecer/ }).click();
+    releaseFirst();
+    await mem.locator('.mem-item', { hasText: 'Outro nome' }).waitFor();
+    await second.waitFor({ state: 'visible' });
+    releaseSecond();
+    await second.waitFor({ state: 'detached' });
+    assert.doesNotMatch(await readFile(join(raiz, 'MEMORY.md'), 'utf8'), /Escrita no brain/);
+  } finally {
+    releaseFirst(); releaseSecond();
+  }
+});
+
 test('closing page with Undo on screen still forgets (keepalive)', sem, async (t) => {
   const { p, raiz } = await abrir(t);
   const mem = p.locator('#mem'); await mem.waitFor();
