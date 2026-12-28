@@ -169,7 +169,10 @@ async function skills(lugar) {
 // ---- Updates ----
 async function atualizacoes(lugar) {
   const aqui = await window.revyApp?.esteComputador?.ler().catch(() => null);
-  lugar.innerHTML = cartao((aqui ? linha(selo('pc', 'verde'), tx('Versão do app'), esc(aqui.versao), aqui.busca ? botao('pc:atualizacao', tx('Procurar atualização')) : '') : '') + linha(selo('volta', 'amarelo'), tx('Versão do painel'), tx`Você está usando a ${S.dados.versao}. Quando sai uma nova, o Revy Agents avisa.`, botao('versao', tx('Procurar versão nova'))));
+  const desktop = !!window.revyApp;
+  const description = desktop ? tx`Você está usando a ${S.dados.versao}. Quando sai uma nova, o Revy Agents avisa.` : tx`Você está usando a ${S.dados.versao}. O painel ainda não verifica novas versões publicadas.`;
+  const action = desktop ? tx('Procurar versão nova') : tx('Conferir versão do painel');
+  lugar.innerHTML = cartao((aqui ? linha(selo('pc', 'verde'), tx('Versão do app'), esc(aqui.versao), aqui.busca ? botao('pc:atualizacao', tx('Procurar atualização')) : '') : '') + linha(selo('volta', 'amarelo'), tx('Versão do painel'), description, botao('versao', action)));
 }
 
 const PAINEIS = { geral, notificacoes: avisos, computador, modelos, agentes, skills, atualizacoes };
@@ -234,7 +237,7 @@ $('aj-painel').addEventListener('click', async (e) => {
   else if (a.startsWith('sozinho:')) mudarSozinho(a.slice(8), b.closest('.aj-folha'));
   else if (a === 'versao') {
     b.disabled = true;
-    try { const { versao } = await ler('/api/versao-painel'); if (versao.slice(0, 7) === S.dados.versao) mostrarAviso(tx('Você está na versão mais nova.')); else location.reload(); }
+    try { const { versao } = await ler('/api/versao-painel'); if (versao.slice(0, 7) === S.dados.versao) mostrarAviso(window.revyApp ? tx('Você está na versão mais nova.') : tx('O painel aberto corresponde ao servidor. Não foi verificado se há uma versão publicada mais nova.')); else location.reload(); }
     catch (x) { dizer(x); } finally { b.disabled = false; }
   }
 });
