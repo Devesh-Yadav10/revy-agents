@@ -29,7 +29,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
   };
   // `guardado`: on opening, the list comes from what the browser kept (quick-fetch.mjs) and the network's, if changed, redraws;
   // except mid-edit or mid-Forget that can still be undone. After that, always from the network.
-  async function carregar({ guardado = false } = {}) {
+  async function carregar({ guardado = false, preservarEdicao = false } = {}) {
     const url = '/api/perfil/memoria';
     dados = await receber(await (guardado ? pegarRapido(url, async (r) => {
       try {
@@ -38,22 +38,26 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
         dados = novo; desenhar();
       } catch { /* error after the stored copy: the list stays on screen */ }
     }) : fetch(url, { cache: 'no-store' })));
+    // The request can take time: capture what is being typed immediately before the redraw.
+    const drafts = preservarEdicao ? [...caderno.querySelectorAll('.mem-edita')].map(input => input.value) : [];
     desenhar();
+    drafts.forEach(recuperarTexto);
+  }
+  // IDs are line positions, not stable identities. Never attach a draft to a different note after reloading.
+  function recuperarTexto(draft) {
+    const recovery = el('div', 'mem-editor mem-recovery');
+    const label = el('label', null, tx('Texto não salvo. Copie-o e escolha a anotação que deseja editar.'));
+    const input = el('input', 'mem-edita'); input.value = draft; input.readOnly = true;
+    label.append(input);
+    const dismiss = el('button', 'mem-bt', tx('Descartar')); dismiss.type = 'button';
+    dismiss.addEventListener('click', () => { recovery.remove(); caderno.focus(); });
+    recovery.append(label, dismiss); estante.before(recovery); input.focus(); input.select();
   }
   // Another place changed the file: the list is reread and the person is warned.
   const recarregar = async (e, draft = null) => {
     try { await carregar(); }
     catch { avisar(tx('Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.')); return; }
-    // IDs are line positions, not stable identities. Do not attach a draft to a different note after a conflict.
-    if (draft !== null) {
-      const recovery = el('div', 'mem-editor mem-recovery');
-      const label = el('label', null, tx('Texto não salvo. Copie-o e escolha a anotação que deseja editar.'));
-      const input = el('input', 'mem-edita'); input.value = draft; input.readOnly = true;
-      label.append(input);
-      const dismiss = el('button', 'mem-bt', tx('Descartar')); dismiss.type = 'button';
-      dismiss.addEventListener('click', () => { recovery.remove(); caderno.focus(); });
-      recovery.append(label, dismiss); estante.before(recovery); input.focus(); input.select();
-    }
+    if (draft !== null) recuperarTexto(draft);
     avisar(e.message);
   };
 
@@ -117,7 +121,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
           await pedir('/api/perfil/memoria/esquecer', { id: item.id, antes: item.texto });
           // A concurrent conflict may have replaced the list while this Forget was pending.
           if (!todos().includes(item)) {
-            try { await carregar(); }
+            try { await carregar({ preservarEdicao: true }); }
             catch { avisar(tx('Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.')); }
             return;
           }

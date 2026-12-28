@@ -205,8 +205,15 @@ test('a pending Forget refreshes the list after another Forget conflicts', sem, 
     releaseFirst();
     await mem.locator('.mem-item', { hasText: 'Outro nome' }).waitFor();
     await second.waitFor({ state: 'visible' });
+    await mem.locator('.mem-item', { hasText: 'Outro nome' }).getByRole('button', { name: /^Editar:/ }).click();
+    const draft = 'Nome: texto ainda não salvo';
+    await mem.locator('#caderno .mem-edita').fill(draft);
     releaseSecond();
     await second.waitFor({ state: 'detached' });
+    await mem.locator('.mem-recovery input').waitFor();
+    assert.equal(await mem.locator('.mem-recovery input').inputValue(), draft);
+    assert.equal(await mem.locator('.mem-recovery input').getAttribute('readonly'), '');
+    assert.equal(await readFile(join(raiz, 'USER.md'), 'utf8'), '# U\n\n- Nome: Outro nome\n');
     assert.doesNotMatch(await readFile(join(raiz, 'MEMORY.md'), 'utf8'), /Escrita no brain/);
   } finally {
     releaseFirst(); releaseSecond();
