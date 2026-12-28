@@ -517,7 +517,28 @@ function discordanciasDe(resultado, retorno) {
 
 // The dependency installation (`preparo`) that failed because of the computer, not the repo: what was missing, in words, or null.
 const SEM_REDE = /\b(?:ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT)\b/;
+const OVERLOAD_ERROR = /\b(?:overload(?:ed)?(?:_error)?|temporarily overloaded)\b/i;
+const HTTP_5XX = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s*)?5\d\d\b/i;
 const SEM_DISCO = /\bENOSPC\b|no space left on device/i;
+const MAX_TRANSIENT_FAILURES = 3;
+const TRANSIENT_RETRY_DELAYS_MS = Object.freeze([60_000, 5 * 60_000]);
+const TRANSIENT_RETRY_MOTIVE = "falha temporária";
+function errorDetails(value) {
+  const parts = [], seen = new Set();
+  const visit = (current, depth = 0) => {
+    if (typeof current === "string" || typeof current === "number") { parts.push(String(current)); return; }
+    if (!current || typeof current !== "object" || depth >= 4 || seen.has(current)) return;
+    seen.add(current);
+    for (const key of ["message", "error", "erro", "code", "status", "statusCode", "statusText", "body", "data", "cause", "response"]) visit(current[key], depth + 1);
+  };
+  visit(value);
+  return parts.join(" ");
+}
+function isTransientFailure(value) {
+  const details = errorDetails(value);
+  const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status);
+  return (status >= 500 && status <= 599) || HTTP_5XX.test(details) || OVERLOAD_ERROR.test(details) || SEM_REDE.test(details);
+}
 function faltouNoComputador(r) {
   if (r?.ok !== false || r.fase !== "preparo" || r.semTempo) return null;
   return SEM_DISCO.test(r.saida) ? "acabou o espaço em disco" : SEM_REDE.test(r.saida) ? "a internet ou o servidor de pacotes não respondeu" : null;
@@ -932,15 +953,41 @@ export function criarEsteira({
   }
 
   // `usada`: the account the stopped process ran on.
-  async function porLimite(card, limite, despacho, usada = contaDe(card)) {
+  async function porLimite(card, limite, despacho, usada = contaDe(card), { motivo: customReason, eventType = "limite", eventData = {}, stage } = {}) {
     const trocado = await seTrocouDeConta(card.numero, usada, despacho);
     if (trocado) return trocado;
     await guardarWip(card, despacho);
     const voltaEm = quandoVolta(card, limite);
-    const motivo = noDeepseek(card) ? "limite do OpenCode" : `limite da conta ${card.conta ?? "pessoal"}`;
-    const c = await mudar(banco, card.numero, { estado: "na-fila", retomarEm: voltaEm, motivo, retomar: true }, { despacho });
-    if (c) await anotar(card.numero, "limite", { voltaEm: voltaEm?.toISOString() ?? null });
+    const motivo = customReason ?? (noDeepseek(card) ? "limite do OpenCode" : `limite da conta ${card.conta ?? "pessoal"}`);
+    const c = await mudar(banco, card.numero, { estado: "na-fila", ...(stage && { etapa: stage }), retomarEm: voltaEm, motivo, retomar: true }, { despacho });
+    if (c) await anotar(card.numero, eventType, { ...eventData, voltaEm: voltaEm?.toISOString() ?? null });
     return c;
+  }
+
+  async function transientFailures(number) {
+    const lidos = await eventos(banco, number);
+    const sinceReset = lidos.slice(lidos.findLastIndex((e) => e.tipo === "transient-retry-reset") + 1);
+    return sinceReset.filter((e) => e.tipo === "transient-failure").length;
+  }
+
+  async function clearTransientFailures(number) {
+    if (await transientFailures(number)) await anotar(number, "transient-retry-reset", {});
+  }
+
+  async function scheduleTransientRetry(card, failure, despacho, stage = card.etapa) {
+    const attempt = await transientFailures(card.numero) + 1;
+    const details = errorDetails(failure) || String(failure);
+    if (attempt >= MAX_TRANSIENT_FAILURES) {
+      await anotar(card.numero, "transient-failure", { attempt, stage });
+      return travar(card.numero, `Falha temporária após ${MAX_TRANSIENT_FAILURES} tentativas: ${details}`, despacho, { etapa: stage, retomar: false, retomarEm: null });
+    }
+    const retryAt = new Date(agora() + TRANSIENT_RETRY_DELAYS_MS[attempt - 1]);
+    return porLimite(card, { voltaEm: retryAt.getTime() }, despacho, contaDe(card), {
+      motivo: TRANSIENT_RETRY_MOTIVE,
+      eventType: "transient-failure",
+      eventData: { attempt, stage, retryAt: retryAt.toISOString() },
+      stage,
+    });
   }
 
   // The answer the pipeline gave in place of the owner: the question and the choice become speech, as in their reply.
@@ -1088,6 +1135,7 @@ export function criarEsteira({
         await entrada.gravando;
         if (e?.limite) { await porLimite(card, e.limite, entrada.despacho); return; }
         if (e?.semLogin && await seTrocouDeConta(card.numero, contaDe(card), entrada.despacho)) return;
+        if (isTransientFailure(e)) { await scheduleTransientRetry(card, e, entrada.despacho, etapa); return; }
         await travar(card.numero, e?.message ?? String(e), entrada.despacho, {}, { semLogin: e?.semLogin ? contaDe(card) : null });
         return;
       }
@@ -1352,7 +1400,11 @@ export function criarEsteira({
       if (trocado) return trocado;
     }
     // `fraseDoPainel` (expired login, refused key): rodarEtapa already brings the chat sentence, which goes as is.
-    if (resultado?.erro) return travar(numero, resultado.fraseDoPainel ? resultado.erro : `O Claude terminou com erro: ${resultado.erro}`, despacho, {}, { semLogin: resultado.semLogin ? contaDe(card) : null });
+    if (resultado?.erro) {
+      if (isTransientFailure(resultado)) return scheduleTransientRetry(dono, resultado, despacho, etapa);
+      return travar(numero, resultado.fraseDoPainel ? resultado.erro : `O Claude terminou com erro: ${resultado.erro}`, despacho, {}, { semLogin: resultado.semLogin ? contaDe(card) : null });
+    }
+    await clearTransientFailures(numero);
     const resposta = textoDoResultado(resultado);
     // The speech already sent right away does not go again. The final one answers the messages it received and had not answered yet.
     if (resposta && !entrada?.ditas.has(resposta)) {
@@ -2079,9 +2131,12 @@ export function criarEsteira({
     const caiu = fins.find((f) => f.erro && !f.limite);
     if (caiu) {
       const trocado = caiu.semLogin ? await seTrocouDeConta(numero, contaDe(card), despacho) : null;
-      return trocado ?? travar(numero, caiu.erro, despacho, { etapa: caiu.etapa }, { semLogin: caiu.semLogin ? contaDe(card) : null });
+      if (trocado) return trocado;
+      if (isTransientFailure(caiu)) return scheduleTransientRetry(dono, caiu, despacho, caiu.etapa);
+      return travar(numero, caiu.erro, despacho, { etapa: caiu.etapa }, { semLogin: caiu.semLogin ? contaDe(card) : null });
     }
     if (limite) return porLimite(dono, limite.limite, despacho, contaDe(card));
+    await clearTransientFailures(numero);
     const parou = await limparDepoisDa(dono, entrada.etapa, despacho);
     if (parou !== undefined) return parou;
     return seguir(dono, despacho, entrada);
@@ -3339,7 +3394,11 @@ export function criarEsteira({
     const f = fase(card.numero);
     if (f) return LI.naFase(f.texto);
     if (card.estado === "na-fila") {
-      if (card.retomarEm && new Date(card.retomarEm).getTime() > agora()) return LI.noLimite(card.retomarEm, agora());
+      if (card.retomarEm && new Date(card.retomarEm).getTime() > agora()) {
+        return card.motivo === TRANSIENT_RETRY_MOTIVE
+          ? fraseEm(idiomaDe(card), LI.retryAt(card.retomarEm, agora()))
+          : LI.noLimite(card.retomarEm, agora());
+      }
       const frente = await naFrenteDe(card.numero);
       return frente ? LI.atrasDe(frente) : LI.jaComeco;
     }

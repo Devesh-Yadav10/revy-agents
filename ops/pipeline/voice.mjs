@@ -71,6 +71,9 @@ export const LI = Object.freeze({
   naFase: (fase) => `Li. Estou ${fase[0].toLowerCase()}${fase.slice(1)} e já te respondo.`,
   atrasDe: (titulo) => `Li. Começo assim que ${titulo} terminar.`,
   noLimite: (quando, agora) => `Li. Bati o limite de uso. Volto ${aHora(quando, agora)} e já te respondo.`,
+  retryAt: (when, now) => dia(when) === dia(now)
+    ? `Li. Tive uma falha temporária. Tento de novo às ${hora(when)} e já te respondo.`
+    : `Li. Tive uma falha temporária. Tento de novo em ${dia(when)} às ${hora(when)} e já te respondo.`,
   jaComeco: "Li. Já vou começar.",
   jaRespondo: "Li. Já te respondo.",
   pergunta: "Li. Responda a pergunta acima e já te respondo.",
