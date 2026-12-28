@@ -480,6 +480,8 @@ export default {
   "Escreva o nome.": "Write the name.",
   "Escreva primeiro o que ele vai fazer, do seu jeito.": "First write what it will do, in your own words.",
   "Sair sem salvar?": "Leave without saving?",
+  "Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.": "Could not refresh memory. Reload the page before trying again.",
+  "Texto não salvo. Copie-o e escolha a anotação que deseja editar.": "Unsaved text. Copy it and choose the note you want to edit.",
   "O texto que você mudou ainda não foi salvo.": "The text you changed hasn't been saved yet.",
   "Sair sem salvar": "Leave without saving",
   "Salvar e sair": "Save and leave",

@@ -41,7 +41,21 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
     desenhar();
   }
   // Another place changed the file: the list is reread and the person is warned.
-  const recarregar = async e => { try { await carregar(); } catch { /* the previous list stays */ } avisar(e.message); };
+  const recarregar = async (e, draft = null) => {
+    try { await carregar(); }
+    catch { avisar(tx('Não foi possível atualizar a memória. Atualize a página antes de tentar novamente.')); return; }
+    // IDs are line positions, not stable identities. Do not attach a draft to a different note after a conflict.
+    if (draft !== null) {
+      const recovery = el('div', 'mem-editor mem-recovery');
+      const label = el('label', null, tx('Texto não salvo. Copie-o e escolha a anotação que deseja editar.'));
+      const input = el('input', 'mem-edita'); input.value = draft; input.readOnly = true;
+      label.append(input);
+      const dismiss = el('button', 'mem-bt', tx('Descartar')); dismiss.type = 'button';
+      dismiss.addEventListener('click', () => { recovery.remove(); caderno.focus(); });
+      recovery.append(label, dismiss); estante.before(recovery); input.focus(); input.select();
+    }
+    avisar(e.message);
+  };
 
   function linha(item, { rotulo = false, data = false } = {}) {
     const li = el('li', 'mem-item'); li.dataset.id = item.id;
@@ -74,7 +88,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
       if (!texto || texto === item.texto) return sair();
       salvar.disabled = true;
       try { await pedir('/api/perfil/memoria/editar', { id: item.id, antes: item.texto, texto }); item.texto = texto; sair(); avisar(tx('Corrigido.')); }
-      catch (e) { salvar.disabled = false; if (/mudou/.test(e.message)) return recarregar(e); erro.textContent = e.message; entrada.setAttribute('aria-invalid', 'true'); entrada.focus(); }
+      catch (e) { salvar.disabled = false; if (e.status === 409) return recarregar(e, entrada.value); erro.textContent = e.message; entrada.setAttribute('aria-invalid', 'true'); entrada.focus(); }
     };
     entrada.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gravar(); } if (e.key === 'Escape') { e.preventDefault(); sair(); } });
     entrada.addEventListener('input', () => { erro.textContent = ''; entrada.removeAttribute('aria-invalid'); });
@@ -105,7 +119,7 @@ export async function montarMemoria({ pedir, avisar, csrf }) {
           for (const o of todos()) { const k = o.id.lastIndexOf(':'); if (o !== item && o.id.slice(0, k) === pref && Number(o.id.slice(k + 1)) > n) o.id = `${pref}:${Number(o.id.slice(k + 1)) - 1}`; }
           for (const lista of listas()) { const i = lista.indexOf(item); if (i >= 0) lista.splice(i, 1); }
           if (motivo !== 'saida') { li.remove(); recontar(); if (!caderno.querySelector('.editando')) desenharCaderno(); }
-        } catch (e) { volta(); if (motivo !== 'saida') avisar(/mudou/.test(e.message) ? e.message : tx('Não consegui esquecer agora. Tente de novo.')); }
+        } catch (e) { volta(); if (motivo !== 'saida') { if (e.status === 409) await recarregar(e, caderno.querySelector('.mem-edita')?.value ?? null); else avisar(tx('Não consegui esquecer agora. Tente de novo.')); } }
       },
       voltarFoco: proximo,
     });
