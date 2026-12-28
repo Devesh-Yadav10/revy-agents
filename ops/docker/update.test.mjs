@@ -232,3 +232,10 @@ test("Windows PowerShell updater: startup failure reports logs and keeps the old
   assert.deepEqual(result.calls, ["compose pull -q", PS_BACKUP, PS_UP]);
   assert.match(result.output, /docker compose logs revy/);
 });
+
+test("Windows PowerShell updater: image cleanup failure does not invalidate a successful update", { skip: PS_WINDOWS_ONLY }, (t) => {
+  const result = scenario(t, { failure: "image rm sha256:velha" }).run();
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.calls, ["compose pull -q", PS_BACKUP, PS_UP, "image rm sha256:velha"]);
+  assert.match(result.output, /Revy Agents updated/);
+});

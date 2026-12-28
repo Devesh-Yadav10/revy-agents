@@ -80,6 +80,8 @@ if ($before -eq $after) {
 }
 
 docker image rm $before *> $null
-# Another installation on this machine may be using the old image; cleanup is best effort.
+if ($LASTEXITCODE -ne 0) {
+    # Another installation may still be using the old image; cleanup is best effort.
+}
 Write-UpdateMessage 'Revy Agents atualizado' 'Revy Agents updated'
 exit 0
