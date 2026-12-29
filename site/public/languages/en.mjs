@@ -2860,6 +2860,8 @@ export default {
   "Esperando lugar para testar: outras tarefas estão usando o computador.": "Waiting for room to test: other tasks are using the computer.",
   "Esperou a vez de testar": "Waited for its turn to test",
   "Esperando o limite de uso voltar": "Waiting for the usage limit to reset",
+  "Tentando de novo às {0}": "Trying again at {0}",
+  "Tentando de novo em {0} às {1}": "Trying again on {0} at {1}",
   "Respondendo você": "Replying to you",
   "Fazendo o que você pediu": "Doing what you asked",
   "Você escolheu": "You chose it",

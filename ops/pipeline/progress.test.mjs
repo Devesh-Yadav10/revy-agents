@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { PESOS, caminhoDoCard, contagemDosCards, emAndamento, modoDoCard, progressoDoCard, proximasEtapas } from "./progress.mjs";
 
 import { seguinte } from "./stages.mjs";
+import { hora, dia } from "./voice.mjs";
 import { motivoDaEspera } from "./place.mjs";
 import { ESPEROU, FRASE_DA_ESPERA, SAIU } from "./heavy-turn.mjs";
 
@@ -207,4 +208,13 @@ test("heavy turn: the sentence is the wait's and the bar stays; a question open 
   assert.deepEqual(ver(card(), [...lidos, ev(ESPEROU, { motivo: "vez" }), ev(SAIU, { chegou: true })]), antes);
   assert.equal(ver(card(), lidos, { espera, fase: "checagem", respondendo: true }).frase, espera);
   assert.equal(ver(card(), lidos, { espera, pergunta: true }).frase, "Esperando a sua resposta");
+});
+
+test("temporary failure progress shows retry time, not a usage limit", () => {
+  const agora = Date.parse("2026-12-28T16:00:00Z"), retomarEm = new Date(agora + 60_000);
+  const waiting = card({ estado: "na-fila", motivo: "falha temporária", retomarEm });
+  assert.equal(ver(waiting, [], { agora }).frase, `Tentando de novo às ${hora(retomarEm)}`);
+  const tomorrow = new Date(agora + 24 * 60 * 60_000);
+  assert.equal(ver({ ...waiting, retomarEm: tomorrow }, [], { agora }).frase, `Tentando de novo em ${dia(tomorrow)} às ${hora(tomorrow)}`);
+  assert.equal(ver(waiting, [], { agora: +retomarEm }).frase, "Na fila");
 });
