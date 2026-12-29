@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { bancoDeTeste, semBanco } from "../tests/database-fixture.mjs";
 import { eventos, lerCard } from "./cards.mjs";
+import { MAX_TRANSIENT_FAILURES, retryDelay } from "./transient.mjs";
 import { montar, cardEm, rodada, tipos } from "../tests/whole-pipeline.mjs";
 
 const T0 = Date.parse("2026-12-28T16:00:00Z");
@@ -40,7 +41,7 @@ test("overload retries the same session, survives restart, and clears tracking o
   assert.equal((await eventos(banco, card.numero)).filter((e) => e.tipo === "transient-retry-reset").length, 1);
 });
 
-test("network and HTTP 5xx failures back off, then lock on the third transient failure", { skip: semBanco }, async (t) => {
+test("network and HTTP 5xx failures back off, then lock after the last wait", { skip: semBanco }, async (t) => {
   const banco = await bancoDeTeste(t, { migrado: true });
   let now = T0, calls = 0;
   const failures = [
@@ -48,33 +49,32 @@ test("network and HTTP 5xx failures back off, then lock on the third transient f
     Object.assign(new Error("upstream response"), { status: 503 }),
     Object.assign(new Error("HTTP 502 Bad Gateway"), { statusCode: 502 }),
     new Error("529 overloaded_error"),
+    new Error("API Error: Connection error."),
   ];
-  const m = montar(t, banco, { agora: () => now, rodar: { dev: () => { throw failures[calls++]; } } });
+  const m = montar(t, banco, { agora: () => now, rodar: { dev: () => { throw failures[calls++ % failures.length]; } } });
   const card = await cardEm(m, banco);
 
-  await rodada(m);
-  let queued = await lerCard(banco, card.numero);
-  assert.equal(queued.retomarEm.getTime(), T0 + MIN);
-  now = queued.retomarEm.getTime() + 1;
-  await rodada(m);
-  queued = await lerCard(banco, card.numero);
-  assert.equal(queued.estado, "na-fila");
-  assert.equal(queued.retomarEm.getTime(), now + 5 * MIN);
-  now = queued.retomarEm.getTime() + 1;
+  for (let attempt = 1; attempt < MAX_TRANSIENT_FAILURES; attempt++) {
+    await rodada(m);
+    const queued = await lerCard(banco, card.numero);
+    assert.equal(queued.estado, "na-fila", `failure ${attempt}`);
+    assert.equal(queued.retomarEm.getTime(), now + retryDelay(attempt));
+    now = queued.retomarEm.getTime() + 1;
+  }
   await rodada(m);
 
-  const locked = await lerCard(banco, card.numero);
+  const all = Array.from({ length: MAX_TRANSIENT_FAILURES }, (_, n) => n + 1), locked = await lerCard(banco, card.numero);
   assert.equal(locked.estado, "travou");
-  assert.match(locked.motivo, /3 tentativas/);
-  assert.equal(calls, 3);
-  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [1, 2, 3]);
+  assert.match(locked.motivo, new RegExp(`${MAX_TRANSIENT_FAILURES} tentativas`));
+  assert.equal(calls, MAX_TRANSIENT_FAILURES);
+  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), all);
 
   await m.esteira.retomar({ numero: card.numero });
   await rodada(m);
   const resumed = await lerCard(banco, card.numero);
   assert.equal(resumed.estado, "na-fila", "Resume starts a new consecutive-failure streak");
   assert.equal(resumed.retomarEm.getTime(), now + MIN);
-  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [1, 2, 3, 1]);
+  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [...all, 1]);
 });
 
 test("transient review errors requeue the review and resume its session", { skip: semBanco }, async (t) => {

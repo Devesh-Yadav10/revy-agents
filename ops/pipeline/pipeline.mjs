@@ -56,6 +56,7 @@ import { limitesDaMaquina } from "./machine-limits.mjs";
 import { FRASE_DA_ESPERA, SAIU, esperaAberta } from "./heavy-turn.mjs";
 import { situacaoAgora } from "./situation.mjs";
 import { repoUnico } from "./single-repo.mjs";
+import { NETWORK_CODES, errorDetails, isTransientFailure, retryDelay } from "./transient.mjs";
 import { FASES, LI, LINHAS, TRANSIENT_RETRY_MOTIVE, comecoDaRapida } from "./voice.mjs";
 
 export const OUTRO_CARD = "Outro card está com você agora. Responda ou pare aquele primeiro.";
@@ -527,31 +528,10 @@ function discordanciasDe(resultado, retorno) {
 }
 
 // The dependency installation (`preparo`) that failed because of the computer, not the repo: what was missing, in words, or null.
-const SEM_REDE = /\b(?:ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT)\b/;
-const OVERLOAD_ERROR = /\boverloaded(?:_error)?\b/i;
-const HTTP_5XX = /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?:\s+code)?|API Error)\s*[:=]?\s*5\d\d\b/i;
 const SEM_DISCO = /\bENOSPC\b|no space left on device/i;
-const MAX_TRANSIENT_FAILURES = 3;
-const TRANSIENT_RETRY_DELAYS_MS = Object.freeze([60_000, 5 * 60_000]);
-function errorDetails(value) {
-  const parts = [], seen = new Set();
-  const visit = (current, depth = 0) => {
-    if (typeof current === "string" || typeof current === "number") { parts.push(String(current)); return; }
-    if (!current || typeof current !== "object" || depth >= 4 || seen.has(current)) return;
-    seen.add(current);
-    for (const key of ["message", "error", "erro", "code", "status", "statusCode", "statusText", "body", "data", "cause", "response"]) visit(current[key], depth + 1);
-  };
-  visit(value);
-  return parts.join(" ");
-}
-function isTransientFailure(value) {
-  const details = errorDetails(value);
-  const status = Number(value?.status ?? value?.statusCode ?? value?.response?.status);
-  return (status >= 500 && status <= 599) || HTTP_5XX.test(details) || OVERLOAD_ERROR.test(details) || SEM_REDE.test(details);
-}
 function faltouNoComputador(r) {
   if (r?.ok !== false || r.fase !== "preparo" || r.semTempo) return null;
-  return SEM_DISCO.test(r.saida) ? "acabou o espaço em disco" : SEM_REDE.test(r.saida) ? "a internet ou o servidor de pacotes não respondeu" : null;
+  return SEM_DISCO.test(r.saida) ? "acabou o espaço em disco" : NETWORK_CODES.test(r.saida) ? "a internet ou o servidor de pacotes não respondeu" : null;
 }
 
 // The check was cut by time: what did not finish, the limit, how to raise it (only when it can go up: `canRaise`, the card has a project) and where it was.
@@ -1013,11 +993,12 @@ export function criarEsteira({
   async function scheduleTransientRetry(card, failure, despacho, stage = card.etapa) {
     const attempt = await transientFailures(card.numero) + 1;
     const details = errorDetails(failure) || String(failure);
-    if (attempt >= MAX_TRANSIENT_FAILURES) {
+    const wait = retryDelay(attempt);
+    if (wait === null) {
       await anotar(card.numero, "transient-failure", { attempt, stage });
-      return travar(card.numero, `Falha temporária após ${MAX_TRANSIENT_FAILURES} tentativas: ${details}`, despacho, { etapa: stage, retomar: false, retomarEm: null });
+      return travar(card.numero, `Falha temporária após ${attempt} tentativas: ${details}`, despacho, { etapa: stage, retomar: false, retomarEm: null });
     }
-    const retryAt = new Date(agora() + TRANSIENT_RETRY_DELAYS_MS[attempt - 1]);
+    const retryAt = new Date(agora() + wait);
     return porLimite(card, { voltaEm: retryAt.getTime() }, despacho, contaDe(card), {
       motivo: TRANSIENT_RETRY_MOTIVE,
       eventType: "transient-failure",
