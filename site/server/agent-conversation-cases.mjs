@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { encontrarChrome } from '../../ops/files/files.mjs';
+import { findChrome } from '../../ops/files/files.mjs';
 import { criarServidor } from './server.mjs';
 import { arquivoPessoas, pastaEsteira } from '../../ops/common/paths.mjs';
 import { GRAVADOR, analisarQuadros } from './frame-recorder.mjs';
@@ -25,7 +25,7 @@ const escolherNoMenu = async (p, tipo, valor) => {
 const escolherConta = async (p, valor) => { await abrirSeletor(p); await p.locator(`#lista-contas [data-conta="${valor}"]`).click(); await p.keyboard.press('Escape'); };
 // The cases run split across conversa-agente-layout-N.test.mjs, so they do not run one by one.
 const test = testeDaParte(import.meta.url);
-const CHROME = encontrarChrome();
+const CHROME = findChrome();
 const FOTOS = process.env.AGENTE_FOTOS;
 const sem = { skip: !CHROME, timeout: 60_000 };
 // The chat is measured at the text size (default 17px, designed for 15px): the old measures times U.
@@ -2400,6 +2400,22 @@ test('andamento: repintar não refaz a animação das linhas que já estavam, ne
   const depois = await y();
   assert.equal(depois.texto, antes.texto);
   assert.ok(Math.abs(depois.y - antes.y) <= 1, `${antes.y} -> ${depois.y}`);
+});
+
+test('phase on GitHub: the text, the time so far and the link to the PR; an address outside GitHub is not a link', { ...sem, timeout: 60_000 }, async (t) => {
+  const pr = 'https://github.com/acme/loja/pull/7', since = Date.now() - 62_000, line = LINHA('g', 'Testando no GitHub.', since);
+  const estado = { card: comAndamento([{ ...line, link: pr, etapa: true }], { nome: 'github', texto: 'Testando no GitHub', desde: since, link: pr }) };
+  const r = await abrir(t, DO_CARD, { largura: 390, altura: 844, preparar: comMensagens(estado, MUITAS(4, AGORA - 3_000_000)) });
+  const phase = r.p.locator('#esteira-ponta .fase-viva');
+  await phase.waitFor();
+  assert.match(await phase.innerText(), /Testando no GitHub[\s\S]*1 min[\s\S]*Ver no GitHub/);
+  assert.equal(await phase.locator('a').getAttribute('href'), pr);
+  assert.equal(await r.p.getByText('Testando no GitHub').count(), 1, 'said once');
+  await foto(r.p, 'phase-github-390.png');
+  await r.p.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await foto(r.p, 'phase-github-390-light.png');
+  tique(estado, comAndamento([line], { nome: 'github', texto: 'Testando no GitHub', desde: since, link: 'https://example.com/pull/7' }));
+  await r.p.waitForFunction(() => !document.querySelector('#esteira-ponta .fase-viva a'), null, { timeout: 8000 });
 });
 
 const FASE_VIVA = 'Rodando os testes'; // the phase text on the server (ops/pipeline/voice.mjs), with `desde` in ms
@@ -6079,4 +6095,50 @@ test('code block: shows its language and copies only the code, by mouse and by k
     assert.equal(outside, false, 'the button stays inside the block');
     assert.deepEqual(r.erros, []);
   }
+});
+
+
+test('composer: paste limit warns only on truncation and displays count', sem, async (t) => {
+  const r = await abrir(t, '/conversa?agente=financas');
+  const campo = r.p.locator('#pedido');
+  const contador = r.p.locator('#pedido-contador');
+  await r.ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const paste = async (texto) => {
+    await campo.focus();
+    await r.p.evaluate((text) => navigator.clipboard.writeText(text), texto);
+    await campo.press('Control+v');
+  };
+  await paste('a'.repeat(100));
+  await r.p.waitForFunction(() => document.querySelector('#pedido').value.length === 100);
+  assert.equal(await contador.isHidden(), true);
+  assert.equal(await r.p.locator('.toast', { hasText: 'texto colado' }).count(), 0);
+  await campo.fill('');
+  await paste('b'.repeat(5000));
+  await r.p.locator('.toast', { hasText: 'texto colado foi cortado' }).waitFor();
+  assert.equal((await campo.inputValue()).length, 4000);
+  assert.equal(await contador.innerText(), '4000 / 4000 caracteres');
+  assert.equal(await contador.getAttribute('aria-live'), null);
+  // Programmatic insertion (e.g. dictation) may exceed maxlength; preserve text but disable sending.
+  await campo.evaluate((element) => { element.value = 'x'.repeat(4001); element.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.equal(await r.p.locator('#enviar').isDisabled(), true);
+  assert.equal((await campo.inputValue()).length, 4001);
+  await campo.press('Enter');
+  assert.equal((await campo.inputValue()).length, 4001);
+  assert.equal(r.envios.length + r.claude.length + r.meio.length, 0);
+  await campo.fill('short');
+  assert.equal(await r.p.locator('#enviar').isDisabled(), false);
+  let liberar;
+  const held = new Promise(resolve => { liberar = resolve; });
+  r.travar(() => held); r.travarClaude(() => held);
+  try {
+    await campo.press('Enter');
+    await r.p.locator('.cv-msg.digitando').waitFor();
+    const antes = r.envios.length + r.claude.length + r.meio.length;
+    await campo.evaluate(element => { element.value = 'z'.repeat(4001); element.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.equal(await r.p.locator('#enviar').isDisabled(), true);
+    await campo.press('Enter');
+    assert.equal((await campo.inputValue()).length, 4001);
+    assert.equal(r.envios.length + r.claude.length + r.meio.length, antes);
+    assert.equal(await r.p.locator('#fila-envio .cv-fila-item').count(), 0);
+  } finally { liberar({}); }
 });

@@ -103,13 +103,13 @@ test("transient review errors requeue the review and resume its session", { skip
 test("unknown errors still lock immediately without scheduling a retry", { skip: semBanco }, async (t) => {
   const banco = await bancoDeTeste(t, { migrado: true });
   let calls = 0;
-  const m = montar(t, banco, { rodar: { dev: () => { calls++; throw new Error("Tool crashed"); } } });
+  const m = montar(t, banco, { rodar: { dev: () => { calls++; throw new Error("SyntaxError at line 512"); } } });
   const card = await cardEm(m, banco);
   await rodada(m);
 
   const locked = await lerCard(banco, card.numero);
   assert.equal(locked.estado, "travou");
-  assert.match(locked.motivo, /Tool crashed/);
+  assert.match(locked.motivo, /SyntaxError at line 512/);
   assert.equal(locked.retomarEm, null);
   assert.equal(calls, 1);
   assert.equal((await tipos(banco, card.numero, "transient-failure")).length, 0);
@@ -118,13 +118,13 @@ test("unknown errors still lock immediately without scheduling a retry", { skip:
 test("permanent result errors still lock immediately", { skip: semBanco }, async (t) => {
   const banco = await bancoDeTeste(t, { migrado: true });
   let calls = 0;
-  const m = montar(t, banco, { rodar: { dev: () => { calls++; return { texto: "", erro: "Tool crashed" }; } } });
+  const m = montar(t, banco, { rodar: { dev: () => { calls++; return { texto: "", erro: "expected 500 rows, got 3" }; } } });
   const card = await cardEm(m, banco);
   await rodada(m);
 
   const locked = await lerCard(banco, card.numero);
   assert.equal(locked.estado, "travou");
-  assert.match(locked.motivo, /Tool crashed/);
+  assert.match(locked.motivo, /expected 500 rows, got 3/);
   assert.equal(locked.retomarEm, null);
   assert.equal(calls, 1);
   assert.equal((await tipos(banco, card.numero, "transient-failure")).length, 0);

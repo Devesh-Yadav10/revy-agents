@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { ESPEROU, SAIU, criarDiarioDaVez, criarVezPesada } from "./heavy-turn.mjs";
 import { evento, eventos } from "./cards.mjs";
+import { ESPERA } from "./place.mjs";
 import { criarVagas } from "../claude-code/slots.mjs";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -260,4 +261,272 @@ comBanco("without the turn (tests, an old caller) the pipeline works as before",
   await m.rodada(T0); await m.rodada(T0 + MIN);
   await ate(async () => (await m.ler(c)).estado === "pr-pronta");
   assert.deepEqual((await eventos(banco, c.numero)).filter((e) => e.tipo === ESPEROU || e.tipo === SAIU), []);
+});
+
+// Who takes one of the computer's slots. 16 GB: 4 cards.
+const GB16 = { ...FOLGA, total: 16 * GB }, live = (e, cs) => cs.map((c) => e.m.esteira.vivo(c.numero));
+// The fake git is one for all cards: without this, the commit of one would undo the checks of another.
+const SAME_COMMIT = { cabecaDoCard: async () => "a000001" };
+
+comBanco("a card at the server's tests, or waiting for them, gives its slot to another", async (t, banco) => {
+  const devs = new Map();
+  const e = comVez(t, banco, { recursos: async () => GB16, rodar: { dev: async (o) => { const p = devs.get(o.card.numero); if (p) await p.p; return fala("feito\nCommit: Add x"); } } });
+  const testing = await e.cards(4), writing = await e.cards(5);
+  for (const c of writing) devs.set(c.numero, portao());
+  await e.chegar(testing);
+  for (let i = 4; i < 9; i++) await e.m.esteira.tique(T0 + i * MIN);
+  assert.deepEqual(live(e, writing), [true, true, true, true, false], "four with a claude open, besides the four at the tests");
+  assert.equal((await e.m.ler(writing[4])).motivo, ESPERA.lugar);
+  for (const p of devs.values()) p.abrir();
+  await e.fim(...testing, ...writing);
+});
+
+comBanco("live cards stop at twice the computer's number, so tests do not pile up", async (t, banco) => {
+  const e = comVez(t, banco, { recursos: async () => GB16 }), cs = await e.cards(9);
+  await e.chegar(cs.slice(0, 8));
+  await e.m.esteira.tique(T0 + 9 * MIN);
+  assert.deepEqual(live(e, cs), [...Array(8).fill(true), false]);
+  assert.equal((await e.m.ler(cs[8])).motivo, ESPERA.lugar);
+  await e.fim(...cs);
+});
+
+comBanco("tests pass with every slot taken: the card waits in the queue for its review, and Dev does not run again", async (t, banco) => {
+  const devs = new Map();
+  const e = comVez(t, banco, { ciclo: SAME_COMMIT, etapas: { qa: false, seguranca: false }, recursos: async () => GB16, rodar: { dev: async (o) => { const p = devs.get(o.card.numero); if (p) await p.p; return fala("feito\nCommit: Add x"); } } });
+  const [a] = await e.cards(1), writing = await e.cards(4);
+  for (const c of writing) devs.set(c.numero, portao());
+  await e.chegar([a]);
+  for (let i = 1; i < 5; i++) await e.m.esteira.tique(T0 + i * MIN);
+  await ate(() => e.m.chamadas.length === 5); // the four have their claude open
+  assert.deepEqual(live(e, writing), [true, true, true, true]);
+  await e.acabar(a);
+  await ate(async () => { const c = await e.m.ler(a); return c.estado === "na-fila" && c.etapa === "review"; });
+  await e.m.esteira.tique(T0 + 6 * MIN);
+  assert.equal((await e.m.ler(a)).motivo, ESPERA.lugar);
+  devs.get(writing[0].numero).abrir();
+  await ate(() => e.vez.situacao(writing[0].numero) !== null);
+  await e.m.esteira.tique(T0 + 8 * MIN);
+  await ate(async () => (await e.m.ler(a)).estado === "pr-pronta");
+  assert.deepEqual(e.m.chamadas.filter((c) => c.card.numero === a.numero).map((c) => c.etapa), ["dev", "review"]);
+  for (const p of devs.values()) p.abrir();
+  await e.fim(...writing);
+});
+
+comBanco("QA gets the turn and the slot together, and no new card starts before it", async (t, banco) => {
+  const qas = new Map(), devs = new Map();
+  const e = comVez(t, banco, { ciclo: SAME_COMMIT, etapas: { review: false, seguranca: false }, recursos: async () => GB16, vagas: criarVagas({ maximo: 6 }), rodar: {
+    qa: async (o) => { const p = portao(); qas.set(o.card.numero, p); await p.p; return QA_OK(o); },
+    dev: async (o) => { const p = devs.get(o.card.numero); if (p) await p.p; return fala("feito\nCommit: Add x"); },
+  } });
+  const [q1, q2] = await e.cards(2, { etapa: "qa" }), writing = await e.cards(5);
+  for (const c of writing) devs.set(c.numero, portao());
+  await e.chegar([q1, q2]);
+  await ate(() => qas.has(q1.numero));
+  // q1 has a claude open, and q2 can only start when q1 returns the turn, with its place: three writers fit.
+  for (let i = 2; i < 7; i++) await e.m.esteira.tique(T0 + i * MIN);
+  assert.deepEqual(live(e, writing), [true, true, true, false, false]);
+  qas.get(q1.numero).abrir();
+  await ate(() => qas.has(q2.numero));
+  assert.deepEqual(e.vez.situacao(q2.numero), { com: true });
+  assert.deepEqual(live(e, writing), [true, true, true, false, false]);
+  qas.get(q2.numero).abrir();
+  for (const p of devs.values()) p.abrir();
+  await e.fim(...writing);
+  await e.m.esteira.ocioso();
+});
+
+// Pipelines where each QA and each marked Dev only ends when the test says.
+function held(t, banco, extra = {}) {
+  const qas = new Map(), devs = new Map();
+  const e = comVez(t, banco, { ciclo: { ...SAME_COMMIT, ...extra.ciclo }, etapas: { review: false, seguranca: false }, recursos: async () => GB16, ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== "ciclo" && k !== "rodar")), rodar: {
+    qa: async (o, n) => { const p = portao(); qas.set(o.card.numero, p); await p.p; return extra.qa ? extra.qa(o, n) : QA_OK(o); },
+    dev: async (o) => { const p = devs.get(o.card.numero); if (p) await p.p; return fala("feito\nCommit: Add x"); }, ...extra.rodar,
+  } });
+  e.qas = qas;
+  e.writers = async (n) => { const cs = await e.cards(n); for (const c of cs) devs.set(c.numero, portao()); return cs; };
+  e.finish = (c) => devs.get(c.numero).abrir();
+  e.close = async (...cs) => { for (const p of [...qas.values(), ...devs.values()]) p.abrir(); await e.fim(...cs); };
+  return e;
+}
+
+comBanco("a new card never starts before a QA that waits, even with the turn busy", async (t, banco) => {
+  const e = held(t, banco), [t1] = await e.cards(1), writing = await e.writers(4);
+  await e.chegar([t1]);
+  for (let i = 1; i < 5; i++) await e.m.esteira.tique(T0 + i * MIN);
+  await ate(() => e.m.chamadas.length === 5);
+  assert.deepEqual(live(e, writing), [true, true, true, true]);
+  // A QA enters the line with every place taken, and three more cards arrive after it.
+  const [q] = await e.cards(1, { etapa: "qa" }), late = await e.writers(3);
+  e.finish(writing[0]);
+  await ate(() => e.espera(writing[0]) === "vez");
+  let minute = 6;
+  const ticks = async (n) => { for (let i = 0; i < n; i++) await e.m.esteira.tique(T0 + minute++ * MIN); };
+  await ticks(2);
+  assert.equal(e.espera(q), "vez", "it waits without a place of its own");
+  e.finish(writing[1]);
+  await ate(() => e.espera(writing[1]) === "vez");
+  await ticks(3);
+  assert.deepEqual(live(e, late), [true, false, false], "two places are free: one for a new card, one kept for QA");
+  await e.acabar(t1);
+  // The writer that was already in line tests first; then QA, in the place kept for it.
+  await e.acabar(writing[0]);
+  await ate(() => e.qas.has(q.numero));
+  assert.deepEqual(live(e, late), [true, false, false]);
+  await e.close(t1, q, ...writing, ...late);
+});
+
+comBanco("QA without a place waits for one, and leaves the turn to a session that can use it", async (t, banco) => {
+  const e = held(t, banco), release = await e.vez.pedir(99999), [q] = await e.cards(1, { etapa: "qa" });
+  await e.chegar([q]);
+  // Every place is taken: the last card is opened directly, as no new card would take the place kept for QA.
+  const writing = await e.writers(5);
+  for (const c of writing.slice(0, 3)) { await e.m.esteira.tique(T0 + (1 + writing.indexOf(c)) * MIN); }
+  await ate(() => e.m.chamadas.length === 3);
+  await e.m.esteira.iniciar(await e.m.ler(writing[3]), "dev", { dono: writing[3].despacho });
+  await ate(() => e.m.chamadas.length === 4);
+  release();
+  assert.equal(e.espera(q), "lugar");
+  const session = await e.vez.pedir(writing[1].numero);
+  assert.equal(e.espera(q), "vez");
+  session();
+  assert.equal(e.espera(q), "lugar");
+  await e.m.esteira.tique(T0 + 7 * MIN);
+  assert.deepEqual([e.qas.size, e.m.esteira.vivo(writing[4].numero)], [0, false]);
+  e.finish(writing[0]);
+  await ate(() => e.qas.has(q.numero));
+  assert.deepEqual([e.vez.situacao(q.numero), e.espera(writing[0]), e.m.esteira.vivo(writing[4].numero)], [{ com: true }, "vez", false]);
+  await e.close(q, ...writing);
+});
+
+comBanco("a card whose tests ended does not take a place back: another one that reopens its own stage goes on", async (t, banco) => {
+  const pr = portao(); let opening = false;
+  const e = held(t, banco, { vezes: 2, ciclo: { entregarCard: async () => { opening = true; await pr.p; return { pr: "https://github.com/acme/x/pull/1" }; } }, qa: (o, n) => (n > 1 ? QA_OK(o) : undefined) });
+  const [x] = await e.cards(1, { etapa: "qa" }), [a] = await e.cards(1, { nivel: "rapida" }), writing = await e.writers(3);
+  await e.chegar([x]); await ate(() => e.qas.has(x.numero));
+  await e.chegar([a], 1);
+  for (let i = 2; i < 6; i++) await e.m.esteira.tique(T0 + i * MIN);
+  assert.deepEqual(live(e, writing), [true, true, true]);
+  await e.acabar(a); await ate(() => opening);
+  // QA ended without its report: the server reopens it in the same place.
+  const first = e.qas.get(x.numero); first.abrir();
+  await ate(() => e.qas.get(x.numero) !== first);
+  assert.deepEqual([(await e.m.ler(x)).estado, (await e.m.tipos(x, "travou")).length], ["fazendo", 0]);
+  pr.abrir();
+  await e.close(x, a, ...writing);
+});
+
+comBanco("QA only gets the turn with a claude slot free, and gets it as soon as the chat closes", async (t, banco) => {
+  const vagas = criarVagas({ maximo: 6 }), e = held(t, banco, { vagas }), release = await e.vez.pedir(99999), [q] = await e.cards(1, { etapa: "qa" }), writing = await e.writers(2);
+  await e.chegar([q]);
+  await e.m.esteira.tique(T0 + MIN); await e.m.esteira.tique(T0 + 2 * MIN);
+  await ate(() => e.m.chamadas.length === 2);
+  const others = Array.from({ length: 4 }, () => vagas.tentar());
+  release();
+  assert.equal(e.espera(q), "lugar");
+  const session = await e.vez.pedir(writing[0].numero); session();
+  others[0]();
+  await ate(() => e.qas.has(q.numero), 900);
+  for (const f of others.slice(1)) f();
+  await e.close(q, ...writing);
+});
+
+comBanco("with a QA waiting for the turn, the two sides of a review do not take the slots of the chat and the owner", async (t, banco) => {
+  const vagas = criarVagas({ maximo: 6 }), sides = [], side = async () => { const p = portao(); sides.push(p); await p.p; return fala("## Findings\nNone.\n"); };
+  const e = held(t, banco, { vagas, etapas: { qa: true, review: true, seguranca: true }, rodar: { review: side, seguranca: side } }), release = await e.vez.pedir(99999);
+  const [q] = await e.cards(1, { etapa: "qa", nivel: "normal" });
+  for (const tipo of ["review", "seguranca"]) await evento(banco, q.numero, tipo, { achados: [], commit: "a000001" });
+  await e.chegar([q]);
+  const writing = await e.writers(2), [r] = await e.cards(1, { etapa: "review", nivel: "cuidadosa" });
+  await evento(banco, r.numero, "checagem", { ok: true, saida: "", assinatura: "", cabeca: "a000001", mudou: true });
+  for (let i = 1; i < 5; i++) await e.m.esteira.tique(T0 + i * MIN);
+  await ate(() => sides.length > 0);
+  release();
+  await ate(() => e.qas.has(q.numero));
+  assert.deepEqual([sides.length, vagas.livres()], [1, 2]);
+  const fim = setInterval(() => sides.forEach((p) => p.abrir()), 20);
+  await e.close(q, r, ...writing); clearInterval(fim);
+});
+
+comBanco("a card back in the queue after its tests keeps its files: who waited for them does not go first", async (t, banco) => {
+  const e = held(t, banco, { etapas: { qa: false, seguranca: false } }), [a] = await e.cards(1), writing = await e.writers(4);
+  const [same] = await e.cards(1);
+  writeFileSync(join(e.m.raiz, "estado", "esteira", String(same.numero), "spec.md"), e.m.arquivo(a, "spec.md"));
+  await e.m.esteira.reordenar?.({ numero: same.numero, antes: a.numero }).catch(() => {});
+  await e.chegar([a]);
+  for (let i = 1; i < 5; i++) await e.m.esteira.tique(T0 + i * MIN);
+  await ate(() => e.m.chamadas.length === 5);
+  await banco.consultar("update esteira_cards set ordem = 0 where numero = $1", [same.numero]);
+  await e.acabar(a);
+  await ate(async () => { const c = await e.m.ler(a); return c.estado === "na-fila" && c.etapa === "review"; });
+  e.finish(writing[0]);
+  await ate(() => e.vez.situacao(writing[0].numero) !== null);
+  await e.m.esteira.tique(T0 + 8 * MIN);
+  assert.equal(e.m.esteira.vivo(same.numero), false);
+  await ate(async () => (await e.m.ler(a)).estado === "pr-pronta");
+  await e.close(same, ...writing);
+});
+
+// Every slot is taken, a QA waits only for one, and `first` closes a stage it has to reopen: QA takes the slot in between.
+async function reopenWithoutSlot(t, banco, { etapa, extra }) {
+  const vagas = criarVagas({ maximo: 6 }), e = held(t, banco, { vagas, vezes: 2, medida: { ...GB16 }, ...extra }), release = await e.vez.pedir(99999);
+  const [first] = etapa === "qa" ? await e.cards(1, { etapa: "qa" }) : await e.writers(1);
+  if (etapa === "qa") { await e.chegar([first]); await ate(() => e.qas.has(first.numero)); }
+  else { await e.m.esteira.tique(T0); await ate(() => e.m.chamadas.length === 1); }
+  const [q] = await e.cards(1, { etapa: "qa" }), other = etapa === "qa" ? null : await e.vez.pedir(99998);
+  await e.m.esteira.tique(T0 + MIN); await ate(() => e.vez.situacao(q.numero) !== null);
+  const chats = Array.from({ length: 5 }, () => vagas.tentar());
+  release(); other?.();
+  await ate(() => e.espera(q) === "lugar");
+  return { e, first, q, chats };
+}
+
+for (const etapa of ["dev", "qa"]) comBanco(`${etapa} that has to reopen its session with every claude slot taken waits in the queue, and resumes with the same notice`, async (t, banco) => {
+  let unchanged = true;
+  const { e, first, q, chats } = await reopenWithoutSlot(t, banco, { etapa, extra: {
+    ciclo: { commitarCard: async () => { const mudou = !unchanged; unchanged = false; return { mudou }; } }, qa: (o, n) => (n > 1 ? QA_OK(o) : undefined) } });
+  if (etapa === "qa") e.qas.get(first.numero).abrir(); else e.finish(first);
+  await ate(() => e.qas.has(q.numero));
+  await ate(async () => (await e.m.ler(first)).estado !== "fazendo");
+  const c = await e.m.ler(first);
+  assert.deepEqual([c.estado, c.etapa, c.retomar], ["na-fila", etapa, true]);
+  assert.equal((await e.m.tipos(first, "travou")).length, 0);
+  for (const f of chats) f();
+  for (let i = 2; i < 5; i++) await e.m.esteira.tique(T0 + i * MIN);
+  const calls = () => e.m.chamadas.filter((o) => o.card.numero === first.numero && o.etapa === etapa);
+  e.qas.get(q.numero).abrir();
+  await ate(() => calls().length === 2);
+  assert.match(calls()[1].texto, etapa === "qa" ? /a etapa ainda não fechou/ : /nenhum arquivo do código mudou/);
+  await e.close(first, q);
+});
+
+comBanco("a card that cannot run now, for its account's limit, does not hold the files of its next check", async (t, banco) => {
+  const e = held(t, banco, { etapas: { qa: false, seguranca: false } });
+  const [a] = await e.cards(1, { etapa: "review", retomarEm: new Date(T0 + 3 * 24 * 60 * MIN), motivo: "limite da conta pessoal" }), [b] = await e.writers(1);
+  writeFileSync(join(e.m.raiz, "estado", "esteira", String(b.numero), "spec.md"), e.m.arquivo(a, "spec.md"));
+  await e.m.esteira.tique(T0);
+  await ate(() => e.m.esteira.vivo(b.numero), 900);
+  await e.close(a, b);
+});
+
+comBanco("a computer that takes 1 card, or was never measured: nothing runs beside it, not even while it tests", async (t, banco) => {
+  for (const recursos of [async () => ({ ...FOLGA, total: 8 * GB }), async () => null]) {
+    const e = comVez(t, banco, { recursos }), [a, b] = await e.cards(2);
+    await e.chegar([a]);
+    for (let i = 1; i < 4; i++) await e.m.esteira.tique(T0 + i * MIN);
+    assert.deepEqual(live(e, [a, b]), [true, false]);
+    await e.acabar(a);
+    await ate(async () => (await e.m.ler(a)).estado === "pr-pronta" && !e.m.esteira.vivo(a.numero));
+    await e.chegar([b], 5);
+    await e.fim(b);
+  }
+});
+
+comBanco("the handwritten cap counts who waits too", async (t, banco) => {
+  for (const [processos, expected] of [[1, [true, false, false]], [2, [true, true, false]]]) {
+    const e = comVez(t, banco, { freios: { processos } }), cs = await e.cards(3);
+    await e.chegar(cs.slice(0, processos));
+    for (let i = 3; i < 6; i++) await e.m.esteira.tique(T0 + i * MIN);
+    assert.deepEqual(live(e, cs), expected, String(processos));
+    await e.fim(...cs);
+  }
 });

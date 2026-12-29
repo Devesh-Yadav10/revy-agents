@@ -122,6 +122,15 @@ test("esteira: saving without brakes (dashboard does not edit them) keeps stored
   const e = lerAgentes(r)[id].esteira;
   assert.equal(e.freios.voltas, 7); assert.equal(e.freios.mesmaFalha, 9); assert.equal(e.etapas.qa, false);
   // Brakes sent explicitly still count.
+  // The choices about GitHub stay when a save does not send them, and change when it does.
+  salvarAgente(r, id, { ...dev, esteira: { github: { "acme/app": { on: true } } } });
+  salvarAgente(r, id, { ...dev, esteira: {} });
+  assert.deepEqual(lerAgentes(r)[id].esteira.github, { "acme/app": { on: true } });
+  salvarAgente(r, id, { ...dev, esteira: { github: { "acme/app": { on: false } } } });
+  assert.deepEqual(lerAgentes(r)[id].esteira.github, { "acme/app": { on: false } });
+  // One repository changes, and the others stay.
+  salvarAgente(r, id, { ...dev, esteira: { github: { "acme/site": { on: true } } } });
+  assert.deepEqual(lerAgentes(r)[id].esteira.github, { "acme/app": { on: false }, "acme/site": { on: true } });
   salvarAgente(r, id, { ...dev, esteira: { freios: { voltas: 4 } } });
   assert.equal(lerAgentes(r)[id].esteira.freios.voltas, 4);
   const { id: outro } = criarAgente(r, { ...dev, nome: "Outro", esteira: {} });

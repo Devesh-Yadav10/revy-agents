@@ -378,7 +378,9 @@ let esteira = null, jPc = null;
 if (agente.esteira) {
   const j = criarJanela({ id: 'dlg-esteira', titulo: tx('Como ele trabalha') }), caixa = document.createElement('div');
   caixa.id = 'esteira'; j.meio.append(caixa);
-  esteira = montarEsteira({ raiz: caixa, esteira: agente.esteira, opcoes, aoMudar: () => g.mudar('esteira', esteira.estado().esteira) });
+  esteira = montarEsteira({ raiz: caixa, esteira: agente.esteira, opcoes, aoMudar: () => g.mudar('esteira', esteira.estado().esteira),
+    readGithub: () => pegar(`/api/esteira/github?agente=${encodeURIComponent(id)}`).then((r) => r.repos),
+    computer: { read: () => pegar('/api/esteira/computador'), ask: async () => enviar('/api/esteira/computador/pedir', csrf, {}), remove: async (computador) => enviar('/api/esteira/computador/remover', csrf, { id: computador }), app: window.revyApp?.developer ?? null } });
   $('abre-esteira').addEventListener('click', () => j.abrir('[role=switch]:not([disabled])'));
 }
 if (agente.prospeccao) {
@@ -443,7 +445,7 @@ function receberAgente(a, o) {
   agente = a; opcoes = o;
   for (const c of opcoes.contas) g.receber(`conta:${c.id}`, a.contas.some((x) => x.id === c.id));
   for (const c of a.contas) g.receber(`conta:${c.id}`, true);
-  g.receber('personagem', a.personagem); g.receber('aprende', a.aprende === true); if (a.esteira && !g.ocupado('esteira')) { esteira.receber(a.esteira); g.receber('esteira', esteira.estado().esteira); }
+  g.receber('personagem', a.personagem); g.receber('aprende', a.aprende === true); if (a.esteira && !g.ocupado('esteira')) { esteira.receber(a.esteira, { fresh: true }); g.receber('esteira', esteira.estado().esteira); }
   receiveOpenSource(a.openSource); receberTexto(a); pintarNome(); pintarCena(); pintarAprende(); pintarEsteira(); sozinho.receber(a); pintarContas();
   const grupos = $('cf-grupos'); if (grupos) grupos.innerHTML = (opcoes.grupos ?? []).map((x) => `<option value="${escapar(x)}">`).join('');
 }

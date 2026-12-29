@@ -9,7 +9,7 @@ import { listarSkill, caminhoDaSkill, removerSkill, resumirSkills, salvarSkill, 
 import { estadoDosScripts, revogarScript } from '../../ops/skills/scripts.mjs';
 import { abortarTurnoNoGateway, criarAgente } from './agent.mjs';
 import { exemplosDaPessoa } from './examples.mjs';
-import { contextoDaTela } from './screen.mjs';
+import { contextoDaTela, notaDaTela } from './screen.mjs';
 import { criarTelegram } from './telegram.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -42,6 +42,8 @@ import { filaMultipessoa } from '../../ops/company/multiperson-queue.mjs';
 import { isRevyWhatsappOn, isAgentWhatsappOn, isAnyWhatsappOn } from '../../ops/channel/whatsapp.mjs';
 import { chamarGateway, criarCanalWhatsapp, TEXTOS as TEXTOS_ZAP } from './whatsapp-channel.mjs';
 import { estadoDoOpenClaw } from '../../ops/operations/spending.mjs';
+import { developerAtHome } from '../../ops/pipeline/link/developer.mjs';
+import { atPlace } from '../../ops/pipeline/cards.mjs';
 import { lerPassos, lerTurnoAtual, lerTurnos, registrarPasso as gravarPasso } from '../../ops/agent/steps.mjs';
 import { fimDaSaida } from '../public/steps.mjs';
 import { mascarar, segredosPadrao } from '../../ops/common/mask.mjs';
@@ -81,7 +83,7 @@ import { cookieDoIdioma, idiomaDoPedido, idiomaValido, traduzirFrase, traduzirHt
 import { createVersionCheck } from './version-check.mjs';
 import { statusNaCloudflare } from './cloudflare-status.mjs';
 import { definirFoto, fotoDe, idiomaEscolhido, LIMITE_FOTO, lerPerfil, MAX_FOTO, nomeDe, preferenciasDe, removerFoto, salvarNome, salvarPreferencias } from './profile.mjs';
-import { base64 } from '../../ops/company/projects.mjs';
+import { base64, listArchived } from '../../ops/company/projects.mjs';
 import { FORMATOS, INLINE, localizarArquivo } from './files.mjs';
 import { enviarVideo } from './send-video.mjs';
 import { MAX_ANEXO, salvarAnexo } from './attachments.mjs';
@@ -138,7 +140,7 @@ import { pedidoDeApresentacao, comFormatoDoPainel, proporRotinaDaFala, rotinasDo
 import { cuidarDasSessoesPeloGateway, entregaDoAmbiente, gerarConfigPeloGatewayAssincrono } from '../../ops/operations/timer.mjs';
 import { criarValidador } from '../../ops/operations/validator.mjs';
 import { createChatRoutines } from '../../ops/routines/in-chat.mjs';
-import { adicionarPessoa, definirTelegramPelaTela, definirTimesheet, estadoPessoas, pessoaValida, salvarAgentesDaPessoa, salvarPessoa } from './people.mjs';
+import { addPerson, definirTelegramPelaTela, definirTimesheet, editPerson, estadoPessoas, pessoaValida, removePerson, salvarAgentesDaPessoa, salvarPessoa } from './people.mjs';
 import { telegramAccountOfEntry, isMultiPersonTelegramOn } from '../../ops/channel/telegram-people.mjs';
 import { CHANNEL_LIMIT, TELEGRAM_CHANNEL_ROUTE, openInternalChannel } from '../../ops/channel/telegram-dashboard.mjs';
 import { isCardLinked, unlinkCard, linkCard, setFocus } from '../../ops/channel/telegram-cards.mjs';
@@ -451,7 +453,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
     if (t.motor === 'claude-code') {
       return claudeCode.enviar({ texto, conversa: t.conversa, esforco: t.esforco ?? undefined, pessoa: t.dono, conta: t.conta ?? undefined, anexos: t.anexos?.length ? t.anexos : undefined, modelo: t.modelo ?? undefined,
         ...(typeof t.skill === 'string' && { skill: t.skill, chamada: t.chamada === true }), ...(t.projeto && { projeto: t.projeto }), ...(t.resumo && { resumo: t.resumo }), ...(motor && { agente: motor.agente }),
-        ouvirNoMeio: true, nota, meioAntes, aoMeio, aoProcesso,
+        ouvirNoMeio: true, nota: [nota, t.tela?.de === 'rotinas' && t.tela.rotina != null ? notaDaTela(raiz, t.tela, t.dono) : null].filter(Boolean).join('\n\n') || null, meioAntes, aoMeio, aoProcesso,
         ...comTarefas({ pessoa: t.dono, agente: motor?.agente, conversa: t.conversa, escolha: { modelo: t.modelo ?? null, conta: t.conta ?? null, esforco: t.esforco ?? null }, desde: t.comecou ?? t.desde, refeito: true, sobre: t.sobre ?? null }) });
     }
     if (motor?.soClaudeCode) throw erro(409, 'Este agente não roda nesse modelo. Escolha outro no seletor.');
@@ -517,9 +519,9 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
     // The card events also go to push and bell, like any agent's.
     avisarAgente: avisoDeAgente.avisar, caminhoDe: (card) => caminhoDaTarefa({ raiz, banco: bancoEsteira }, card),
   });
-  const esteira = moduloLigado('desenvolvedor', raiz)
+  const localPipeline = moduloLigado('desenvolvedor', raiz)
     ? (esteiraInjetada ?? criarEsteira({
-        raiz, banco: bancoEsteira, claudeCode, ciclo: claudeCode.ciclo, sincronizar, conversas, agora, durante, env: env ?? process.env, home: casaClaude, vagas: claudeCode.vagas ?? null, vez, matarOrfao: matarClaudeOrfao,
+        raiz, banco: atPlace(bancoEsteira, null), claudeCode, ciclo: claudeCode.ciclo, sincronizar, conversas, agora, durante, env: env ?? process.env, home: casaClaude, vagas: claudeCode.vagas ?? null, vez, matarOrfao: matarClaudeOrfao,
         avisos: avisosDaEsteira(),
         // The ready PRs watcher reads CI and comments with the server's gh (ops/pipeline/watchdog.mjs).
         github: criarLeitorGitHub(),
@@ -529,9 +531,17 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
         registrarPasso: (conversa, evento) => gravarPasso(estadoOpenClaw ?? estadoDoOpenClaw(), conversa, evento, { agora: agora(), segredos: segredosPadrao() }),
       }))
     : null;
+  // The Developer on the person's own computer: from here on `esteira` is one, wherever each card runs (ops/pipeline/link).
+  const atHome = localPipeline ? developerAtHome({
+    raiz, local: localPipeline, conversas, sincronizar, avisos: avisosDaEsteira(),
+    banco: typeof banco === 'function' ? { ...bancoEsteira, transacao: async (...a) => (await banco()).transacao(...a) } : banco,
+    writeStep: (conversa, evento, t) => gravarPasso(estadoOpenClaw ?? estadoDoOpenClaw(), conversa, evento, { agora: t, segredos: segredosPadrao() }),
+    placeOf: (id) => lerAgentes(raiz)[id]?.esteira?.place === 'computer',
+  }) : null;
+  const esteira = atHome?.esteira ?? null;
   // The "Open the app" of the card on main: runs the app and shows it on another port, with another origin (apps-port.mjs).
   const appsDoPainel = esteira ? ligarApps({ raiz, banco: bancoEsteira, env: env ?? process.env, agora, estadoDe: (c) => claudeCode.ciclo?.estadoDe?.(c), portaDoPainel: () => servidor.address()?.port }) : null;
-  const rotasEsteira = esteira ? criarRotasEsteira({ raiz, banco: bancoEsteira, esteira, claudeCode, vez, deploy, env: env ?? process.env, apps: appsDoPainel.apps, sino }) : null;
+  const rotasEsteira = esteira ? criarRotasEsteira({ raiz, banco: bancoEsteira, esteira, atHome, claudeCode, vez: esteira.turn(vez), deploy, env: env ?? process.env, apps: appsDoPainel.apps, sino }) : null;
   const esteiraLigada = () => rotasEsteira !== null && moduloLigado('desenvolvedor', raiz);
   // The Developer chat that creates and follows tasks (on unless esteira.chat is false in the agent config).
   const tarefasDoChat = rotasEsteira ? criarTarefasDoChat({
@@ -903,6 +913,16 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
         try { return json(200,await servidor.openSource[openSourceTool[1] === 'talk' ? 'talkTool' : 'tool'](openSourceTool[2],bearer,body)); }
         catch (e) { return json(e?.status >= 400 && e.status < 600 ? e.status : 500,{erro:e?.status ? e.message : 'the tool failed'}); }
       }
+      // The person's own computer, where the Developer works (ops/pipeline/link): no cookie; its key counts, or the ticket the owner's screen gave it.
+      if (caminho.startsWith('/link/')) {
+        if (!atHome || !esteiraLigada()) return json(404,{error:{message:'not found',status:404}});
+        if (caminho !== '/link/connect') return await atHome.link.handle(pedido, resposta);
+        if (pedido.method !== 'POST') return json(405,{erro:'Método não permitido.'});
+        let asked;
+        try { asked = JSON.parse(await corpo(pedido, 4096)); } catch (e) { if (e.status) throw e; throw erro(400,'Envie JSON.'); }
+        try { return json(200, await atHome.computers.connect({ ticket: asked?.ticket, name: asked?.name, platform: asked?.platform, version: asked?.version, previous: asked?.previous })); }
+        catch (e) { if (!e?.status) throw e; return json(e.status,{erro:e.message,...(e.update && {update:e.update})}); }
+      }
       if (!aberta) return caminho.startsWith('/api/') ? json(401,{erro:'Sessão encerrada. Entre novamente no painel.'}) : ir(302, '/entrar');
       if (leitura && Object.hasOwn(PAGINAS, caminho) && primeiraVez()) { resposta.setHeader('Set-Cookie', cookieDoDestino(caminho, publico())); return ir(302, COMECAR); }
       // An agent image at the address from before the English names: the browser still has it in what it kept of the last visit (stored-conversation.mjs, stored-rail.mjs).
@@ -1205,7 +1225,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
           // `nomes`: the screen shows each person by name, not id (estadoProjetos keeps the earlier format).
           if (caminho === '/api/projetos') {
             const e = await estadoProjetos(raiz,{memoria:memoriaProjetosLigada(raiz) && ehDono(),hoje:hojeEmSaoPaulo(agora())});
-            return json(200,{...e,nomes:Object.fromEntries((e.pessoas ?? []).map(id=>[id,nomeOuId(id)])),...(contasClaudeLigado() && (!sessaoAtual.pessoa || ehDono()) && {contasClaude:lerContas(raiz)}),csrf});
+            return json(200,{...e,archived:listArchived(raiz),nomes:Object.fromEntries((e.pessoas ?? []).map(id=>[id,nomeOuId(id)])),...(contasClaudeLigado() && (!sessaoAtual.pessoa || ehDono()) && {contasClaude:lerContas(raiz)}),csrf});
           }
           if (caminho === '/api/projetos/colheita') return json(200,{...colheitaDe(raiz),csrf});
           if (caminho === '/api/projetos/acesso') { if (!ehDono()) throw erro(403,'Só o dono.'); resposta.setHeader('Cache-Control','no-store'); return json(200,{...estadoDoAcesso(raiz),csrf}); }
@@ -1321,7 +1341,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
           // Turns the agent is still answering: whoever returns to the page redraws the question and bubble.
           if (caminho === '/api/agente/andamento') {
             resposta.setHeader('Cache-Control','no-store');
-            const vivos = [...agente.andamento(sessaoAtual.pessoa ?? undefined),...(ehDono() ? claudeCode.andamento(dono()).map(a => ({...a,claudeCode:true})) : [])];
+            const vivos = [...agente.andamento(sessaoAtual.pessoa ?? undefined),...(ehDono() ? [...claudeCode.andamento(dono()), ...(atHome?.andamento(dono()) ?? [])].map(a => ({...a,claudeCode:true})) : [])];
             // A turn the previous dashboard left midway and this start is resuming: stays in progress for the page that returned.
             let retomando = [];
             try { const ja = new Set(vivos.map(a => a.conversa)); retomando = retomada.andamento(dono()).filter(a => !ja.has(a.conversa)); } catch { /* without owner: nothing to resume */ }
@@ -1406,7 +1426,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
           if (caminho === '/api/push/avisos') { const quem = dono(); resposta.setHeader('Cache-Control','no-store'); return json(200,await push.avisosDesde(quem,new URL(pedido.url,'http://localhost').searchParams.get('desde'),{agora:agora()})); }
           // `modelos`: what the conversation selector offers (only with the provider key), and the default.
           // `donoNome`: the screen says "Ana's agent", not the profile id.
-          if (caminho === '/api/agente') { const cc = ehDono() && terminalLigado() ? await claudeCode.estado({rapido:true}) : null; return json(200,{tela:(q=>contextoDaTela(raiz,{de:q.get('de'),skill:q.get('skill'),pessoa:q.get('pessoa'),projeto:q.get('projeto')}))(new URL(pedido.url,'http://localhost').searchParams),agente:(e=>(a=>({...a,...(ehDono() && (a.aviso || a.avisoSoClaudeCode) && {avisoPasso:passoDoAviso(cc)})}))({...e,...(e.dono && {donoNome:nomeOuId(e.dono)}),...avisosDoTopo(cc)}))(estadoDoAgente()),exemplos:exemplosDaPessoa(raiz,{dono:Boolean(estadoDoAgente().dono),semente:Math.floor(Number(agora())/864e5)+(sessaoAtual.pessoa ?? '').length}),audio:audio.ligado(),guardarSkill:moduloLigado('guardarSkill',raiz),modelos:ehDono() ? opcoesDaConversa(env ?? process.env,PRECOS,{claudeCode:terminalLigado()}) : [],seletores:seletoresDoTopo(cc,ehDono()),claudeCode:cc && contasClaudeLigado() ? {...cc,contasLigadas:true} : cc,padrao:padraoDaConversa(env ?? process.env),preferencias:(eu=>eu?preferenciasDe(raiz,eu):{tecnico:false,escolhas:{}})(sessaoAtual.pessoa ?? estadoDoAgente().dono),...(vozLigada() && ehDono() && {voz:{...voz.estado(),...voz.limites()}}),csrf}); }
+          if (caminho === '/api/agente') { const cc = ehDono() && terminalLigado() ? await claudeCode.estado({rapido:true}) : null; return json(200,{tela:(q=>contextoDaTela(raiz,{de:q.get('de'),skill:q.get('skill'),pessoa:q.get('pessoa'),projeto:q.get('projeto'),rotina:q.get('rotina')},eu()))(new URL(pedido.url,'http://localhost').searchParams),agente:(e=>(a=>({...a,...(ehDono() && (a.aviso || a.avisoSoClaudeCode) && {avisoPasso:passoDoAviso(cc)})}))({...e,...(e.dono && {donoNome:nomeOuId(e.dono)}),...avisosDoTopo(cc)}))(estadoDoAgente()),exemplos:exemplosDaPessoa(raiz,{dono:Boolean(estadoDoAgente().dono),semente:Math.floor(Number(agora())/864e5)+(sessaoAtual.pessoa ?? '').length}),audio:audio.ligado(),guardarSkill:moduloLigado('guardarSkill',raiz),modelos:ehDono() ? opcoesDaConversa(env ?? process.env,PRECOS,{claudeCode:terminalLigado()}) : [],seletores:seletoresDoTopo(cc,ehDono()),claudeCode:cc && contasClaudeLigado() ? {...cc,contasLigadas:true} : cc,padrao:padraoDaConversa(env ?? process.env),preferencias:(eu=>eu?preferenciasDe(raiz,eu):{tecnico:false,escolhas:{}})(sessaoAtual.pessoa ?? estadoDoAgente().dono),...(vozLigada() && ehDono() && {voz:{...voz.estado(),...voz.limites()}}),csrf}); }
           // The week's harvest (ops/company/harvest.mjs), the same list that goes to the owner by Telegram.
           if (caminho === '/api/fila/colheita') {
             dono();
@@ -1462,7 +1482,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
             return json(200,{pendentes:comHorario,multipessoa:true});
           }
         }
-        const rotas = ['/api/version/check','/api/conversas/salvar','/api/conversas/ocultar','/api/conversas/renomear','/api/avisos/lidos','/api/sino/dispensar','/api/sino/desfazer','/api/push/inscrever','/api/push/presenca','/api/avisos/me-avisar','/api/skills/salvar',...(contasClaudeLigado() ? ['/api/skills/conta'] : []),'/api/agente/mensagem','/api/agente/no-meio','/api/agente/cancelar','/api/claude-code/mensagem','/api/claude-code/no-meio','/api/claude-code/na-frente','/api/claude-code/resumir','/api/claude-code/cancelar','/api/claude-code/navegador',...(terminalLigado() ? ['/api/limites/atualizar','/api/limites/menu'] : []),...(contasClaudeLigado() ? ['/api/claude-contas/limites','/api/claude-contas/adicionar','/api/claude-contas/codigo','/api/claude-contas/esperar','/api/claude-contas/renomear','/api/claude-contas/remover'] : []),'/api/agente/resumir','/api/agente/audio','/api/aprovacoes/decidir','/api/arquivos/enviar','/api/fila/aprovar','/api/fila/recusar','/api/canal-whatsapp/ligar','/api/canal-whatsapp/desconectar',...(isAnyWhatsappOn(raiz) ? ['/api/canal-whatsapp/conectar','/api/canal-whatsapp/esperar'] : []),'/api/composio/atualizar','/api/composio/ligar','/api/configuracoes/chave','/api/configuracoes/github/entrar','/api/configuracoes/github/esperar',...(pessoasLigado() ? ['/api/composio/adicionar','/api/composio/renomear','/api/composio/dona'] : []),'/api/fontes/buscar','/api/fontes/entrar','/api/fontes/token','/api/fontes/navegador','/api/fontes/ferramentas','/api/fontes/confirmar','/api/fontes/descartar','/api/fontes/remover',...(coletaFontesLigada(raiz) ? ['/api/fontes/coletar'] : []),'/api/projetos/acesso','/api/projetos/acesso/projeto','/api/projetos/criar','/api/projetos/importar','/api/projetos/salvar','/api/projetos/remover','/api/projetos/arquivo','/api/projetos/remover-arquivo','/api/projetos/imagem','/api/projetos/remover-imagem',...(memoriaProjetosLigada(raiz) ? ['/api/projetos/fato','/api/projetos/fato-acao'] : []),'/api/projetos/melhorar','/api/rotinas/liberar','/api/rotinas/remover',...(rotinasLigado(raiz) ? ['/api/rotinas/ligar','/api/rotinas/horario'] : []),'/api/skills/remover','/api/skills/revogar-script','/api/pessoas/salvar','/api/pessoas/adicionar','/api/pessoas/agentes','/api/agentes/melhorar','/api/agentes/criar','/api/agentes/salvar','/api/agentes/parte','/api/agentes/autonomia','/api/agentes/aprende','/api/agentes/cor','/api/agentes/apagar',...(openSourceOn(raiz) ? ['/api/agentes/github-key','/api/agentes/github-key/remove'] : []),'/api/agentes/telegram/conectar','/api/agentes/telegram/desconectar','/api/agentes/telegram/parear','/api/agentes/telegram/parear/esperar','/api/pessoas/timesheet',...(isMultiPersonTelegramOn(raiz) ? ['/api/pessoas/telegram'] : []),'/api/consumo/liberar','/api/ajustes/skill','/api/ajustes/silencio','/api/ajustes/limite','/api/perfil/salvar','/api/perfil/preferencias','/api/perfil/fuso','/api/perfil/foto','/api/perfil/remover-foto','/api/perfil/senha','/api/perfil/google','/api/perfil/google-desligar','/api/perfil/memoria/ensinar','/api/perfil/memoria/editar','/api/perfil/memoria/esquecer',...(esteiraLigada() ? ROTAS_POST_ESTEIRA : []),...(prospeccaoLigada() && ehRotaPostProspeccao(caminho) ? [caminho] : [])];
+        const rotas = ['/api/version/check','/api/conversas/salvar','/api/conversas/ocultar','/api/conversas/renomear','/api/avisos/lidos','/api/sino/dispensar','/api/sino/desfazer','/api/push/inscrever','/api/push/presenca','/api/avisos/me-avisar','/api/skills/salvar',...(contasClaudeLigado() ? ['/api/skills/conta'] : []),'/api/agente/mensagem','/api/agente/no-meio','/api/agente/cancelar','/api/claude-code/mensagem','/api/claude-code/no-meio','/api/claude-code/na-frente','/api/claude-code/resumir','/api/claude-code/cancelar','/api/claude-code/navegador',...(terminalLigado() ? ['/api/limites/atualizar','/api/limites/menu'] : []),...(contasClaudeLigado() ? ['/api/claude-contas/limites','/api/claude-contas/adicionar','/api/claude-contas/codigo','/api/claude-contas/esperar','/api/claude-contas/renomear','/api/claude-contas/remover'] : []),'/api/agente/resumir','/api/agente/audio','/api/aprovacoes/decidir','/api/arquivos/enviar','/api/fila/aprovar','/api/fila/recusar','/api/canal-whatsapp/ligar','/api/canal-whatsapp/desconectar',...(isAnyWhatsappOn(raiz) ? ['/api/canal-whatsapp/conectar','/api/canal-whatsapp/esperar'] : []),'/api/composio/atualizar','/api/composio/ligar','/api/configuracoes/chave','/api/configuracoes/github/entrar','/api/configuracoes/github/esperar',...(pessoasLigado() ? ['/api/composio/adicionar','/api/composio/renomear','/api/composio/dona'] : []),'/api/fontes/buscar','/api/fontes/entrar','/api/fontes/token','/api/fontes/navegador','/api/fontes/ferramentas','/api/fontes/confirmar','/api/fontes/descartar','/api/fontes/remover',...(coletaFontesLigada(raiz) ? ['/api/fontes/coletar'] : []),'/api/projetos/acesso','/api/projetos/acesso/projeto','/api/projetos/criar','/api/projetos/importar','/api/projetos/salvar','/api/projetos/remover','/api/projetos/restore','/api/projetos/arquivo','/api/projetos/remover-arquivo','/api/projetos/imagem','/api/projetos/remover-imagem',...(memoriaProjetosLigada(raiz) ? ['/api/projetos/fato','/api/projetos/fato-acao'] : []),'/api/projetos/melhorar','/api/rotinas/liberar','/api/rotinas/remover',...(rotinasLigado(raiz) ? ['/api/rotinas/ligar','/api/rotinas/horario'] : []),'/api/skills/remover','/api/skills/revogar-script','/api/pessoas/salvar','/api/pessoas/adicionar','/api/pessoas/edit','/api/pessoas/remove','/api/pessoas/agentes','/api/agentes/melhorar','/api/agentes/criar','/api/agentes/salvar','/api/agentes/parte','/api/agentes/autonomia','/api/agentes/aprende','/api/agentes/cor','/api/agentes/apagar',...(openSourceOn(raiz) ? ['/api/agentes/github-key','/api/agentes/github-key/remove'] : []),'/api/agentes/telegram/conectar','/api/agentes/telegram/desconectar','/api/agentes/telegram/parear','/api/agentes/telegram/parear/esperar','/api/pessoas/timesheet',...(isMultiPersonTelegramOn(raiz) ? ['/api/pessoas/telegram'] : []),'/api/consumo/liberar','/api/ajustes/skill','/api/ajustes/silencio','/api/ajustes/limite','/api/perfil/salvar','/api/perfil/preferencias','/api/perfil/fuso','/api/perfil/foto','/api/perfil/remover-foto','/api/perfil/senha','/api/perfil/google','/api/perfil/google-desligar','/api/perfil/memoria/ensinar','/api/perfil/memoria/editar','/api/perfil/memoria/esquecer',...(esteiraLigada() ? ROTAS_POST_ESTEIRA : []),...(prospeccaoLigada() && ehRotaPostProspeccao(caminho) ? [caminho] : [])];
         // Voice: the five routes only exist with the module on; off, they fall to the unknown route 404.
         if (vozLigada()) rotas.push(...ROTAS_VOZ);
         if (vozLigada()) rotas.push(ROTA_VOZ_PERFIL);
@@ -1685,7 +1705,18 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
           let teto; try { teto = liberarMais(raiz,pessoa,{modo:dados.modo,usd:Number(dados.usd)},agora()); } catch (e) { throw erro(400,'Valor inválido: use um número entre 0,01 e 1000.'); }
           return json(200,{teto,commit:await gravarNoGit([relativo.tetos])});
         }
-        if (caminho === '/api/pessoas/adicionar') { dono(); const r = adicionarPessoa(raiz,dados,agora()); return json(200,{...r,commit:await gravarNoGit(r.mexidos)}); }
+        if (caminho === '/api/pessoas/adicionar') { dono(); const r = await addPerson(raiz,dados,agora()); return json(200,{...r,commit:await gravarNoGit(r.mexidos)}); }
+        if (caminho === '/api/pessoas/edit') {
+          if (!ehDono()) throw erro(403,'Só o dono.'); dono();
+          const { mexidos, ...r } = await editPerson({raiz,pessoa:dados.pessoa,nome:dados.nome,celular:dados.celular,regenerar,agora:agora()});
+          return json(200,{...r,commit:await gravarNoGit(mexidos)});
+        }
+        if (caminho === '/api/pessoas/remove') {
+          if (!ehDono()) throw erro(403,'Só o dono.'); dono();
+          const { mexidos, ...r } = await removePerson({raiz,pessoa:dados.pessoa,regenerar});
+          await semAvisosDe(r.removed);
+          return json(200,{...r,commit:await gravarNoGit(mexidos)});
+        }
         // A person's Telegram id (piece 4): only with telegramMultipessoa, read on each request; only the owner; the id does not go back to the screen.
         if (caminho === '/api/pessoas/telegram') { dono(); if (!ehDono()) throw erro(403,'Só o dono.'); const r = await definirTelegramPelaTela(raiz,dados,{regenerar,agora:agora()}); return json(200,{...r,commit:await gravarNoGit(r.mexidos)}); }
         if (caminho === '/api/pessoas/timesheet') {
@@ -2042,18 +2073,21 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
           if (typeof dados.conversa === 'string' && retomada.ocupada(quem,dados.conversa)) throw busyChat(RETOMANDO);
           // Continue of the interrupted notice: the midway ones the agent did not read go in a note before the request; the bubble keeps only the request.
           const notaContinuar = dados.continuar === true && typeof dados.conversa === 'string' ? notaDoContinuar(turnosDoChat.lerContinuar(quem,dados.conversa.toLowerCase())) : null;
+          const routineScreen = dados.tela?.de === 'rotinas' && dados.tela.rotina != null ? { de: 'rotinas', rotina: dados.tela.rotina } : null;
+          const screenNote = routineScreen && notaDaTela(raiz, routineScreen, eu());
+          const messageNote = [notaContinuar, screenNote].filter(Boolean).join('\n\n') || null;
           // The task the owner tied the message to on screen (Developer chat): goes in a dashboard note, and the text stays as they wrote it.
           const sobre = (await tarefasDoChat?.ligada({pessoa:quem,agente:motor?.agente,numero:dados.tarefa})) ?? null;
           // The busy marker covers the whole route (send, write and push): the deploy does not restart the dashboard midway.
           const soltarConversa = ocuparConversa(quem,dados.conversa,motor?.agente);
           const desfazerApresentacao = await comecarApresentacao(dados,motor,quem).catch(e => { soltarConversa(); throw e; });
           // The running turn stays on disk until the exchange goes to the database, with the midway messages (resume-chat.mjs).
-          const turno = desfazerApresentacao || typeof dados.conversa !== 'string' ? null : turnosDoChat.abrir({ motor:'claude-code', dono:quem, conversa:dados.conversa.toLowerCase(), agente:motor?.agente ?? null, ...(sobre && {sobre}), texto:typeof dados.texto === 'string' ? dados.texto : '', ...(typeof dados.skill === 'string' && {skill:dados.skill,chamada:dados.chamada === true}), ...(Array.isArray(dados.anexos) && dados.anexos.length && {anexos:dados.anexos.filter(a => typeof a === 'string')}), ...(typeof dados.projeto === 'string' && {projeto:dados.projeto}), ...(typeof dados.resumo === 'string' && {resumo:dados.resumo}), modelo:modeloCC, esforco:typeof dados.esforco === 'string' ? dados.esforco : null, ...(conta && {conta}), ...(notaContinuar && {nota:notaContinuar}), podePropor:true, desde:agora(), comecou:agora() });
+          const turno = desfazerApresentacao || typeof dados.conversa !== 'string' ? null : turnosDoChat.abrir({ motor:'claude-code', dono:quem, conversa:dados.conversa.toLowerCase(), agente:motor?.agente ?? null, ...(sobre && {sobre}), texto:typeof dados.texto === 'string' ? dados.texto : '', ...(typeof dados.skill === 'string' && {skill:dados.skill,chamada:dados.chamada === true}), ...(Array.isArray(dados.anexos) && dados.anexos.length && {anexos:dados.anexos.filter(a => typeof a === 'string')}), ...(typeof dados.projeto === 'string' && {projeto:dados.projeto}), ...(typeof dados.resumo === 'string' && {resumo:dados.resumo}), modelo:modeloCC, esforco:typeof dados.esforco === 'string' ? dados.esforco : null, ...(conta && {conta}), ...(routineScreen && {tela:routineScreen}), ...(notaContinuar && {nota:notaContinuar}), podePropor:true, desde:agora(), comecou:agora() });
           const r = await durante(async () => {
             const anexos = Array.isArray(dados.anexos) && dados.anexos.length ? dados.anexos : undefined;
             // Skill, project and summary: the same notes as the gateway chat (conversation-context.mjs).
             const contexto = {...(dados.skill !== undefined && dados.skill !== null && {skill:dados.skill,chamada:dados.chamada === true}),...(dados.projeto !== undefined && dados.projeto !== null && {projeto:dados.projeto}),...(dados.resumo !== undefined && dados.resumo !== null && {resumo:dados.resumo})};
-            const r = await claudeCode.enviar({texto:paraOAgente(dados.texto),conversa:dados.conversa,esforco:dados.esforco,pessoa:quem,conta,anexos,modelo:modeloCC,...contexto,...(motor && {agente:motor.agente}),ouvirNoMeio:!desfazerApresentacao,...(desfazerApresentacao && {canal:'sistema'}),...(notaContinuar && {nota:notaContinuar}),...(turno && {aoMeio:(meio) => turno.atualizar({meio}),aoProcesso:(processo) => turno.atualizar({processo})}),
+            const r = await claudeCode.enviar({texto:paraOAgente(dados.texto),conversa:dados.conversa,esforco:dados.esforco,pessoa:quem,conta,anexos,modelo:modeloCC,...contexto,...(motor && {agente:motor.agente}),ouvirNoMeio:!desfazerApresentacao,...(desfazerApresentacao && {canal:'sistema'}),...(messageNote && {nota:messageNote}),...(turno && {aoMeio:(meio) => turno.atualizar({meio}),aoProcesso:(processo) => turno.atualizar({processo})}),
               // The introduction is not an owner speech: without the task tools.
               ...(!desfazerApresentacao && comTarefas({pessoa:quem,agente:motor?.agente,conversa:dados.conversa,escolha:{modelo:modeloCC,conta:comConta ? conta : null,esforco:dados.esforco ?? null},desde:pedidoEm,sobre}))});
             // A finished turn (answered or stopped): the old Continue store leaves, used or not (its notice is no longer the last speech).
@@ -2300,7 +2334,7 @@ export function criarServidor({ raiz, senha, doRoot = { pasta: ROOT_FOLDER, uid:
   });
   servidor.on('close', () => clearInterval(varrerTelas));
   servidor.apps = appsDoPainel;
-  servidor.on('close', () => appsDoPainel?.encerrar());
+  servidor.on('close', () => { appsDoPainel?.encerrar(); atHome?.close(); });
   servidor.esteira = esteira;
   servidor.telegramNoPainel = telegramNoPainel;
   // The tasks chat routine queries and creates; the rest waits for the owner in the conversation. Only the owner's, like the chat.

@@ -10,7 +10,7 @@
 <main class="largo">
   <img src="../icon.png" alt="" width="56" height="56">
   <h1>Preparar o Desenvolvedor</h1>
-  <p>O Desenvolvedor pega um pedido e entrega uma PR no seu GitHub: plano, código, testes e prints. Ele precisa de três coisas neste computador.</p>
+  <p>O Desenvolvedor pega um pedido e entrega uma PR no seu GitHub: plano, código, testes e prints. Ele precisa do que está abaixo neste computador.</p>
 
   <section class="bloco" id="sem-acesso" hidden>
     <h2>Primeiro, o Acesso completo</h2>
@@ -39,6 +39,13 @@
     <p>Na etapa de QA, o Desenvolvedor abre a tela que mudou e tira prints. Ele usa um Chromium só dele, que fica na pasta de dados do Revy Agents (uns 700 MB no disco) e não mexe no seu navegador.</p>
     <div class="acoes"><span></span><button id="baixar-navegador" type="button">Baixar o navegador</button></div>
     <p class="msg" id="msg-navegador" role="status"></p>
+  </section>
+
+  <section class="bloco" id="bloco-claude" aria-labelledby="t-claude" hidden>
+    <h2 id="t-claude">Sua conta do Claude <span class="etiqueta" id="estado-claude">…</span></h2>
+    <p>As tarefas que rodam neste computador usam a conta do Claude dele. O navegador abre para você entrar.</p>
+    <div class="acoes"><span></span><button id="entrar-claude" type="button">Entrar no Claude</button></div>
+    <p class="msg" id="msg-claude" role="status"></p>
   </section>
 
   <section class="bloco" aria-labelledby="t-node">
