@@ -1,8 +1,9 @@
-// GitHub reading by the PR watcher, with the server gh. Read only; the only write is `gh run rerun --failed`.
+// GitHub reading by the PR watcher and by a card's last check, with the server gh. It writes only two things: `gh run rerun --failed` and `gh run cancel`.
 // Every failure becomes null (or { erro }): the watcher tries again on the next pass, nothing here throws.
 import { executar as executarPadrao } from "../claude-code/proc.mjs";
 import { ambienteGit } from "../claude-code/safe-git.mjs";
-import { semSuperados } from "./watchdog-rules.mjs";
+import { APPROVAL, jobKey, onlyTests } from "./github-check.mjs";
+import { FALHAS_DE_CI, semSuperados } from "./watchdog-rules.mjs";
 
 const UMA_HORA = 3_600_000;
 const FIM_DO_LOG = 8000;
@@ -86,8 +87,9 @@ export function criarLeitorGitHub({ executar = executarPadrao, agora = Date.now 
     return prs.some((pr) => (pr.statusCheckRollup ?? []).some((c) => c.__typename === "StatusContext" || !c.workflowName));
   }
 
-  async function rodarDeNovo({ slug, id }) {
-    const r = await gh(["run", "rerun", String(id), "--failed", "--repo", slug]);
+  // `whole`: every job, for a run that was cancelled.
+  async function rodarDeNovo({ slug, id, whole = false }) {
+    const r = await gh(["run", "rerun", String(id), ...(whole ? [] : ["--failed"]), "--repo", slug]);
     return r ? { ok: true } : { erro: `não consegui rodar de novo o run ${id}` };
   }
 
@@ -95,6 +97,13 @@ export function criarLeitorGitHub({ executar = executarPadrao, agora = Date.now 
     // `fim`: executar keeps the end of the log, not the first 4 MB (the end is where the job broke).
     const r = await gh(["run", "view", String(id), "--repo", slug, "--log-failed"], { tempo: 60_000, fim: FIM_DO_LOG });
     return r ? r.stdout.slice(-FIM_DO_LOG) : `(não consegui ler o log do run ${id})`;
+  }
+
+  // What a job's failed steps printed, without GitHub's columns (job, step, time) and colours, for falhasDaSaida. null: could not read it whole.
+  async function jobLog({ slug, id }) {
+    if (!Number.isSafeInteger(id)) return null;
+    const r = await gh(["run", "view", "--job", String(id), "--repo", slug, "--log-failed"], { tempo: 60_000 });
+    return !r || r.cortado ? null : r.stdout.replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm, "").replace(/\x1b\[[\d;]*m/g, "");
   }
 
   // null: gh failed. CORTADA: the output passed executar's cap and the list would come half.
@@ -130,5 +139,63 @@ export function criarLeitorGitHub({ executar = executarPadrao, agora = Date.now 
     ];
   }
 
-  return { quemSouEu, lerPR, runsDoCommit, temTestes, temWorkflows, rodarDeNovo, logDaFalha, comentarios };
+  // --- A card's last check. `workflows`: those that test (testWorkflows). Every reading is whole or null.
+  const RUN = "{id,path,name,event,status,conclusion,attempt:.run_attempt} | tojson";
+  const JOB = "{id,name,status,conclusion,attempt:.run_attempt,steps:([.steps[]? | select(.status != \"queued\" and .status != \"pending\")] | length)} | tojson";
+  const whole = (list) => (list === CORTADA ? null : list);
+  async function runsAt({ slug, sha, workflows }) {
+    const runs = whole(await itens(`repos/${slug}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100`, `.workflow_runs[] | ${RUN}`));
+    // The newest run of each workflow: GitHub starts another one when the PR changes state.
+    return runs && workflows.map((w) => ({ w, run: runs.filter((r) => r.path === w.path).sort((a, b) => b.id - a.id)[0] })).filter((x) => x.run);
+  }
+  // While the run goes on, GitHub does not list a job that waits for another one (`needs`): the run's own line (`run-<id>`) keeps the check waiting.
+  async function jobsOf(slug, { w, run }) {
+    const jobs = whole(await itens(`repos/${slug}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, `.jobs[] | ${JOB}`));
+    if (!jobs) return null;
+    // Waiting for approval, or refused before starting: the run has no job, and speaks for itself.
+    const same = { run: run.id, path: w.path, attempt: run.attempt ?? 1 }, itself = { ...same, id: `run-${run.id}`, name: w.name, status: run.status, conclusion: run.conclusion || null, steps: 0 };
+    if (!jobs.length) return [itself];
+    const tests = onlyTests(w, jobs), otherRed = jobs.filter((j) => !tests.includes(j) && FALHAS_DE_CI.includes(j.conclusion)).map((j) => j.name);
+    const done = run.status === "completed", cancelled = done && run.conclusion === "cancelled";
+    // Cancelled before the tests started: GitHub shows them as skipped, or does not show them.
+    const told = (j) => ({ ...same, id: j.id, name: j.name, status: j.status, conclusion: (cancelled && j.conclusion === "skipped" ? "cancelled" : j.conclusion) || null, steps: j.steps ?? 0 });
+    const list = tests.map((j) => ({ ...told(j), ...(otherRed.length && { otherRed }), ...(!w.jobs.length && { whole: true }) }));
+    if (done && !cancelled && otherRed.length && !list.some((j) => j.conclusion === "success" || FALHAS_DE_CI.includes(j.conclusion))) {
+      return jobs.filter((j) => FALHAS_DE_CI.includes(j.conclusion)).map((j) => ({ ...told(j), gate: true }));
+    }
+    if (!list.length && done) return [{ ...itself, conclusion: cancelled ? "cancelled" : "skipped" }]; // it ended, and no test was in it
+    const unseen = w.jobs.filter((t) => !onlyTests({ jobs: [t] }, jobs).length);
+    if (done) return [...list, ...unseen.map((t) => ({ ...itself, id: `run-${run.id}-${t.id}`, name: t.name, conclusion: cancelled ? "cancelled" : "skipped" }))];
+    // What waits for an approval is another job: every test is already in the list.
+    if (APPROVAL.includes(run.status) && w.jobs.length && !unseen.length) return list;
+    return list.every((j) => j.status === "completed") ? [...list, itself] : list;
+  }
+  async function testJobs({ slug, sha, workflows }) {
+    const runs = await runsAt({ slug, sha, workflows });
+    if (!runs) return null;
+    const all = await Promise.all(runs.map((x) => jobsOf(slug, x)));
+    return all.includes(null) ? null : all.flat();
+  }
+  // How each test job ended in the last finished run of `branch`: Map(jobKey -> { conclusion, id }), of all its jobs. null: could not read.
+  async function mainJobs({ slug, branch, workflows }) {
+    const found = new Map();
+    for (const w of workflows) {
+      const route = `repos/${slug}/actions/workflows/${encodeURIComponent(w.path.split("/").pop())}/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=20`;
+      const r = await gh(["api", route, "--jq", `.workflow_runs[] | ${RUN}`]);
+      let runs;
+      try { runs = r && !r.cortado ? linhas(r.stdout).map((l) => JSON.parse(l)) : null; } catch { runs = null; }
+      if (!runs) return null;
+      // A pull request from a fork may come from a branch with the same name.
+      const run = runs.find((x) => x.event !== "pull_request" && x.event !== "pull_request_target" && ["success", ...FALHAS_DE_CI].includes(x.conclusion));
+      const jobs = run ? await jobsOf(slug, { w: { ...w, jobs: [] }, run }) : [];
+      if (!jobs) return null;
+      for (const j of jobs) found.set(jobKey(j), { conclusion: j.conclusion, id: j.id });
+    }
+    return found;
+  }
+  async function cancelRuns({ slug, sha, workflows }) {
+    for (const { run } of (await runsAt({ slug, sha, workflows })) ?? []) if (run.status !== "completed") await gh(["run", "cancel", String(run.id), "--repo", slug]);
+  }
+
+  return { testJobs, mainJobs, cancelRuns, quemSouEu, lerPR, runsDoCommit, temTestes, temWorkflows, rodarDeNovo, logDaFalha, jobLog, comentarios };
 }

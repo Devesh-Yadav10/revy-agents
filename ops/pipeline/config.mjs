@@ -29,6 +29,7 @@ const FREIOS_MAX = { voltas: 20, semProgresso: 20, mesmaFalha: 20, processos: 10
 // `terminal`: that chat also runs commands on the machine (terminalDoChat, tasks-tools.mjs).
 // Both are on without the key; `false` turns them off, and so does any value that is not a boolean, without an error: a typo here must not take
 // the whole block to the default, which would turn them back on.
+// `place`: "computer" makes its new cards run on the person's own computer (link/); "server" or nothing, here.
 // `v.repos` (the repo list that existed until 11 Dec) is ignored in any format and disappears on the next Save.
 export function validarEsteira(v) {
   if (v === undefined) return structuredClone(ESTEIRA_PADRAO);
@@ -52,7 +53,28 @@ export function validarEsteira(v) {
       freios[k] = n;
     }
   }
-  return { etapas, freios, ...(v.chat === true && { chat: true }), ...desligados(v) };
+  const github = githubChoices(v.github);
+  return { etapas, freios, ...(v.chat === true && { chat: true }), ...desligados(v), ...(["computer", "server"].includes(v.place) && { place: v.place }), ...(github && { github }) };
+}
+// `github`: where the last check of a card runs, by repository: { "owner/name": { on, workflows? } }. `workflows`: the test ones, when the owner had to say.
+// An invalid entry is dropped without an error, for the same reason as `chat`.
+const WORKFLOW = /^\.github\/workflows\/[\w. -]+\.ya?ml$/;
+function githubChoices(v) {
+  if (!objeto(v)) return null;
+  const chosen = {};
+  for (const [repo, c] of Object.entries(v)) {
+    const slug = repoValido(repo)?.toLowerCase();
+    if (!slug || typeof c?.on !== "boolean") continue;
+    const workflows = Array.isArray(c.workflows) ? c.workflows.filter((w) => typeof w === "string" && WORKFLOW.test(w)).slice(0, 10) : [];
+    chosen[slug] = { on: c.on, ...(workflows.length && { workflows }) };
+  }
+  return Object.keys(chosen).length ? chosen : null;
+}
+// Without a choice: tests on GitHub are free for a public repository, and use up a quota on a private one.
+export const GITHUB_CHECK_DEFAULT = Object.freeze({ public: true, private: false });
+export function githubCheck(block, repo, { privado } = {}) {
+  const c = block?.github?.[String(repo ?? "").toLowerCase()];
+  return { on: c ? c.on : privado === false ? GITHUB_CHECK_DEFAULT.public : GITHUB_CHECK_DEFAULT.private, chosen: Boolean(c), workflows: c?.workflows ?? null };
 }
 // The switches someone turned off by hand: they hold even when the rest of the block is invalid and takes the default (esteiraLida, agents.mjs).
 export const desligados = (v) => Object.fromEntries(["chat", "terminal"].filter((k) => objeto(v) && v[k] !== undefined && v[k] !== true).map((k) => [k, false]));
@@ -183,7 +205,9 @@ export function slugDoRemote(url) {
   const u = String(url ?? "").trim(), m = DO_GITHUB.exec(u) ?? DE_APELIDO.exec(u);
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
 }
-function brainDoWorkspace() {
+// The repository of the knowledge folder, which stays on the server: at home the server says which one it is.
+export const setBrain = (slug) => { brainSlug = typeof slug === "string" && slug ? slug.toLowerCase() : null; };
+export function brainDoWorkspace() {
   if (brainSlug !== undefined) return brainSlug;
   let slug = null;
   try {

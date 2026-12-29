@@ -28,7 +28,7 @@ as perguntas e decide o merge. Ligada por `modulos.desenvolvedor` em `config/cli
   também os processadores e o uso da CPU.
 - `machine-limits.mjs`: quanto este computador aguenta (`limitesDaMaquina`): tarefas escrevendo código, vezes pesadas (testes e navegador) e processos
   `claude`. É a única conta, e a fila, a vez pesada e as vagas (`ops/claude-code/slots.mjs`) leem dela. Os números vêm da medição anotada ao lado das constantes. Função pura.
-- `heavy-turn.mjs`: a vez pesada, uma fila só por instalação para testes e navegador (`criarVezPesada`: `pedir`, `situacao`, `largar`), as frases da
+- `heavy-turn.mjs`: a vez pesada, uma fila só por instalação para testes e navegador (`criarVezPesada`: `pedir`, `review`, `situacao`, `largar`), as frases da
   espera (`FRASE_DA_ESPERA`) e o diário dela (`criarDiarioDaVez`). Não conhece banco, processo nem tela.
 - `capacity.mjs`: liga as duas ao painel (`criarCapacidade`): uma vez pesada e um conjunto de vagas para o processo inteiro, com a mesma medida.
 - `place.mjs`: se há memória agora para mais um card (`cabeOutroCard`) e quais mexem nos mesmos arquivos (`arquivosDoPlano`, `arquivoEmComum`). Funções puras.
@@ -50,6 +50,7 @@ as perguntas e decide o merge. Ligada por `modulos.desenvolvedor` em `config/cli
 - `folder.mjs`: pasta de trabalho do card em `estado/esteira/<numero>/` (fora do git); spec e decisões vão para o workspace, com a linha de cada pasta no `_indice.md` no mesmo commit.
   `limpar` apaga a pasta 7 dias depois do fim do card, menos os vídeos entregues, que saem aos 30 dias.
 - `videos.mjs`: a única regra do que é vídeo entregue: `.mp4` de nome simples direto em `videos/`, na pasta do card, sem link simbólico.
+- `github-check.mjs`: the rules of a card's last check on GitHub: which workflows test a pull request, what their jobs say (`verdict`), and whether a commit still owes the check. Pure.
 - `watchdog.mjs`: leitura do GitHub com o gh do servidor (PR, runs, se o repo tem testes, log, comentários); a única escrita é o rerun do CI.
 - `watchdog-rules.mjs`: quando repetir o CI ou devolver ao Dev, em que pé estão os testes da PR (`estadoDosTestes`) e quem escreveu cada comentário. Funções puras.
 - `view-screen.mjs`: a tela do card como ela aparece: `CSP_DA_TELA` (a do painel e a da foto), as fontes do motor (`comFontes`, `fonte:<nome>` de
@@ -167,6 +168,18 @@ as perguntas e decide o merge. Ligada por `modulos.desenvolvedor` em `config/cli
 - **Vez pesada**: ocupam a vez a checagem (com o portão do brain), o QA inteiro, a foto do Design e os testes e o navegador da sessão do Dev
   (`heavy-hook.mjs`, em `ops/claude-code/`). Escrever código, Review, Segurança, commit e PR não. Vale a ordem de chegada; só a foto do Design passa na frente. A primeira
   vez sempre sai, mesmo com pouca memória; as outras pedem folga na hora. Coisa nova que rode teste ou navegador pede a vez antes de abrir processo e a devolve em todo fim.
+- What takes one of the computer's places (`occupies`, `pipeline.mjs`): a background card, until it asks for the heavy turn with no `claude` open (`noPlace`). It takes one again
+  when a stage opens (`conferirVaga`); one that goes on in its own place is not refused. On a computer that takes 1 card, every live card has a place. QA gets the heavy turn,
+  a place and a `claude` slot together (`fits`); without them it waits as `lugar`, and the turn goes to the next one that can use it. New cards leave places for the QAs that may get
+  the turn next (`keptForQa`). A stage that has to reopen and finds no `claude` slot waits in the queue and keeps its notice (`reopen`). Live cards stop at twice the number of places. `freios.processos` counts every live card. Tests ended with every place taken: the card waits in the queue for its
+  next stage, and who has not started does not touch its files first.
+- **Last check on GitHub** (`lastCheck` in `pipeline.mjs`). Each repository's choice is in the agent's `esteira.github`, off by default. With it on, the last batch runs no test here:
+  its `checagem` event is `{ ok: true, deferred: true }`, which means "Dev closed", never "tested". What ran is in `last-check` (`lastTested`). After the review and before QA, the code goes up in a
+  draft PR and the card waits at `review`, in the `github` phase, with no place, no heavy turn, and without holding the publication. `card.pr` stays empty until the PR is ready;
+  the draft is in the `draft-pr` event. No answer from GitHub (quota, cancelled, skipped, no internet) never counts as green: the check runs here (`FALLBACK`). A job red on main too is `excused`; when main has no answer for
+  that job, the failure is the card's and Dev is told that it could not be compared: nothing on the computer turns a red GitHub into a pass. Green needs the whole run finished: GitHub does not list a job that waits for another one. After two cards in a row with no test, the repository rests for a day (`githubRests`). A card GitHub gave no test, or too late, does not wait for it again until its PR is ready.
+  A finished card that goes back to work keeps the old PR in `card.pr`, and a draft merged or closed leaves `draft-closed`, so ask `openDraft`, never whether `card.pr` is empty.
+  Stop cancels the run, Cancel also closes the draft, and merging or closing the draft by hand ends the card.
 - Quem espera a vez continua na etapa em que está. O diário abre a espera com `ESPEROU` (de novo se o motivo muda) e fecha com `SAIU`; o que uma queda ou um
   Parar deixou aberto fecha no evento seguinte (`esperasDaVez`, `time.mjs`). A tela lê `espera: { frase, tipo, desde }` de `vez.situacao`, na hora, e `progresso.frase` diz o mesmo.
 - Commit, checagem, PR e ida para a main (`naFase`) seguram o deploy com `cede`: o que já espera há 2 h passa (`TETO_ESPERA_CARD_MS`, `deploy.mjs`).
