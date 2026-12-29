@@ -47,6 +47,7 @@ test("network and HTTP 5xx failures back off, then lock on the third transient f
     Object.assign(new Error("fetch failed"), { cause: Object.assign(new Error("socket reset"), { code: "ECONNRESET" }) }),
     Object.assign(new Error("upstream response"), { status: 503 }),
     Object.assign(new Error("HTTP 502 Bad Gateway"), { statusCode: 502 }),
+    new Error("529 overloaded_error"),
   ];
   const m = montar(t, banco, { agora: () => now, rodar: { dev: () => { throw failures[calls++]; } } });
   const card = await cardEm(m, banco);
@@ -67,6 +68,13 @@ test("network and HTTP 5xx failures back off, then lock on the third transient f
   assert.match(locked.motivo, /3 tentativas/);
   assert.equal(calls, 3);
   assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [1, 2, 3]);
+
+  await m.esteira.retomar({ numero: card.numero });
+  await rodada(m);
+  const resumed = await lerCard(banco, card.numero);
+  assert.equal(resumed.estado, "na-fila", "Resume starts a new consecutive-failure streak");
+  assert.equal(resumed.retomarEm.getTime(), now + MIN);
+  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [1, 2, 3, 1]);
 });
 
 test("transient review errors requeue the review and resume its session", { skip: semBanco }, async (t) => {
@@ -128,4 +136,27 @@ test("permanent result errors still lock immediately", { skip: semBanco }, async
   assert.equal(locked.retomarEm, null);
   assert.equal(calls, 1);
   assert.equal((await tipos(banco, card.numero, "transient-failure")).length, 0);
+});
+
+test("a permanent error breaks the transient failure streak before Resume", { skip: semBanco }, async (t) => {
+  const banco = await bancoDeTeste(t, { migrado: true });
+  let now = T0, calls = 0;
+  const failures = ["529 overloaded_error", "No overload matches this call", "529 overloaded_error"];
+  const m = montar(t, banco, { agora: () => now, rodar: { dev: () => ({ texto: "", erro: failures[calls++] }) } });
+  const card = await cardEm(m, banco);
+  await rodada(m);
+  const queued = await lerCard(banco, card.numero);
+  assert.equal(queued.estado, "na-fila");
+  now = queued.retomarEm.getTime() + 1;
+  await rodada(m);
+  const locked = await lerCard(banco, card.numero);
+  assert.equal(locked.estado, "travou", "TypeScript overload errors are permanent");
+  assert.match(locked.motivo, /No overload matches this call/);
+  assert.equal((await tipos(banco, card.numero, "transient-failure")).length, 1);
+  await m.esteira.retomar({ numero: card.numero });
+  await rodada(m);
+  const resumed = await lerCard(banco, card.numero);
+  assert.equal(resumed.estado, "na-fila");
+  assert.equal(resumed.retomarEm.getTime(), now + MIN);
+  assert.deepEqual((await tipos(banco, card.numero, "transient-failure")).map((e) => e.dados.attempt), [1, 1]);
 });

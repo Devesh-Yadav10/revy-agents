@@ -56,7 +56,7 @@ import { limitesDaMaquina } from "./machine-limits.mjs";
 import { FRASE_DA_ESPERA, SAIU, esperaAberta } from "./heavy-turn.mjs";
 import { situacaoAgora } from "./situation.mjs";
 import { repoUnico } from "./single-repo.mjs";
-import { FASES, LI, LINHAS, comecoDaRapida } from "./voice.mjs";
+import { FASES, LI, LINHAS, TRANSIENT_RETRY_MOTIVE, comecoDaRapida } from "./voice.mjs";
 
 export const OUTRO_CARD = "Outro card está com você agora. Responda ou pare aquele primeiro.";
 export const JA_RESPONDIDA = "Essa pergunta já foi respondida.";
@@ -528,12 +528,11 @@ function discordanciasDe(resultado, retorno) {
 
 // The dependency installation (`preparo`) that failed because of the computer, not the repo: what was missing, in words, or null.
 const SEM_REDE = /\b(?:ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET_TIMEOUT)\b/;
-const OVERLOAD_ERROR = /\b(?:overload(?:ed)?(?:_error)?|temporarily overloaded)\b/i;
+const OVERLOAD_ERROR = /\boverloaded(?:_error)?\b/i;
 const HTTP_5XX = /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?:\s+code)?|API Error)\s*[:=]?\s*5\d\d\b/i;
 const SEM_DISCO = /\bENOSPC\b|no space left on device/i;
 const MAX_TRANSIENT_FAILURES = 3;
 const TRANSIENT_RETRY_DELAYS_MS = Object.freeze([60_000, 5 * 60_000]);
-const TRANSIENT_RETRY_MOTIVE = "falha temporária";
 function errorDetails(value) {
   const parts = [], seen = new Set();
   const visit = (current, depth = 0) => {
@@ -1002,7 +1001,8 @@ export function criarEsteira({
 
   async function transientFailures(number) {
     const lidos = await eventos(banco, number);
-    const sinceReset = lidos.slice(lidos.findLastIndex((e) => e.tipo === "transient-retry-reset") + 1);
+    // A successful stage, a lock or the owner resuming ends the previous consecutive-failure streak.
+    const sinceReset = lidos.slice(lidos.findLastIndex((e) => ["transient-retry-reset", "travou", "retomado"].includes(e.tipo)) + 1);
     return sinceReset.filter((e) => e.tipo === "transient-failure").length;
   }
 

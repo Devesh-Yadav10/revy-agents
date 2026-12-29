@@ -63,6 +63,8 @@ export const linhaDaEtapa = (chave) => typeof chave === "string" && (["qa", "rev
 // The speech in place of the plan approval, on the quick task. The title is what the owner wrote: without the final punctuation.
 export const comecoDaRapida = (titulo) => `É uma tarefa rápida. Já vou fazer: ${String(titulo ?? "").trim().replace(/[.!?,;:…]+$/, "")}. Se não for isso, me fala.`;
 
+export const TRANSIENT_RETRY_MOTIVE = "falha temporária";
+
 export const hora = (quando) => new Intl.DateTimeFormat("pt-BR", { timeZone: fuso(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(quando));
 export const dia = (quando) => new Intl.DateTimeFormat("pt-BR", { timeZone: fuso(), day: "2-digit", month: "2-digit" }).format(new Date(quando));
 // "14:10" if today; otherwise "14/12 às 14:10". `aHora`: with the preposition, "às 14:10" or "em 14/12 às 14:10".
