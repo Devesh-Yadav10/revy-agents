@@ -19,7 +19,7 @@ const MOLDES_DE_TIPO = [
 ];
 // First the special types, then what serves anyone day to day without connecting anything (or almost), and last what is work related.
 export const PRIMEIROS = ['desenvolvedor', 'prospeccao', 'open-source', 'nutricionista', 'secretaria', 'lembretes', 'home-maintenance', 'contas-do-mes', 'cardapio', 'pesquisador', 'book-club', 'professor', 'language-practice', 'viagens', 'vagas', 'contratos',
-  'atendimento', 'planilhas', 'tarefas', 'game-master', 'propostas', 'reunioes', 'apresentacoes', 'release-notes', 'instagram', 'anuncios'];
+  'atendimento', 'planilhas', 'tarefas', 'game-master', 'propostas', 'reunioes', 'apresentacoes', 'release-notes', 'ci-report', 'instagram', 'anuncios'];
 // The Templates list of New agent, in the PRIMEIROS order; what is not in it goes to the end, in server order.
 export function moldesDoNovo(opcoes) {
   const vez = (m) => { const i = PRIMEIROS.indexOf(m.id); return i < 0 ? PRIMEIROS.length : i; };

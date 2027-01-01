@@ -12,7 +12,7 @@ import { nomeDoTipo, PRIMEIROS } from "../../site/public/agent-form.mjs";
 
 test("lerModelos returns engine models, and each passes validarAgente", () => {
   const m = lerModelos();
-  assert.deepEqual(m.map((x) => x.id).sort(), ["anuncios", "apresentacoes", "atendimento", "book-club", "cardapio", "contas-do-mes", "contratos", "game-master", "home-maintenance", "instagram", "language-practice", "lembretes", "nutricionista", "pesquisador", "planilhas", "professor", "propostas", "release-notes", "reunioes", "secretaria", "tarefas", "vagas", "viagens"]);
+  assert.deepEqual(m.map((x) => x.id).sort(), ["anuncios", "apresentacoes", "atendimento", "book-club", "cardapio", "ci-report", "contas-do-mes", "contratos", "game-master", "home-maintenance", "instagram", "language-practice", "lembretes", "nutricionista", "pesquisador", "planilhas", "professor", "propostas", "release-notes", "reunioes", "secretaria", "tarefas", "vagas", "viagens"]);
   for (const x of m) assert.doesNotThrow(() => validarAgente({ nome: x.nome, personagem: x.personagem, faz: x.faz, instrucoes: x.instrucoes, contas: x.contas }));
   const s = modeloPorId("secretaria");
   assert.deepEqual(s.contas, ["gmail", "googlecalendar"]);
@@ -152,4 +152,13 @@ test("everyday templates: own character, learns, no connected accounts or routin
     assert.doesNotMatch(modeloPorId(id, undefined, "en").instrucoes, /[^\x00-\x7f]/);
   }
   assert.match(modeloPorId("release-notes", undefined, "en").instrucoes, /Never publish, tag, commit or comment/);
+});
+
+test("CI report reader checks completeness in both languages without connected accounts", () => {
+  for (const [language, warning] of [["en", "If a shard is missing"], ["pt", "Se faltar uma parte"]]) {
+    const reader = modeloPorId("ci-report", undefined, language);
+    assert.ok(reader.instrucoes.includes(warning));
+    assert.deepEqual(reader.contas, []);
+    assert.equal(reader.rotina, undefined);
+  }
 });
